@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
+import shutil
 from PyInstaller.utils.hooks import collect_all
 
 datas = [('assets/icon.ico', 'assets'), ('assets/check_on.png', 'assets'), ('assets/check_off.png', 'assets'), ('config.example.json', '.')]
@@ -50,3 +52,19 @@ coll = COLLECT(
     upx_exclude=[],
     name='DescargadorVideo',
 )
+
+# FFmpeg y los avisos legales van junto al ejecutable, fuera de _internal.
+# La app busca ffmpeg.exe en BASE_DIR/bin; el instalador copia todo dist.
+_proyecto = Path(SPECPATH)
+_destino = Path(DISTPATH) / 'DescargadorVideo'
+_bin_destino = _destino / 'bin'
+_bin_destino.mkdir(parents=True, exist_ok=True)
+for _nombre in ('ffmpeg.exe', 'ffprobe.exe'):
+    shutil.copy2(_proyecto / 'bin' / _nombre, _bin_destino / _nombre)
+for _nombre in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+    shutil.copy2(_proyecto / _nombre, _destino / _nombre)
+_licencias = _destino / 'licenses'
+_licencias.mkdir(parents=True, exist_ok=True)
+for _archivo in (_proyecto / 'licenses').iterdir():
+    if _archivo.is_file():
+        shutil.copy2(_archivo, _licencias / _archivo.name)

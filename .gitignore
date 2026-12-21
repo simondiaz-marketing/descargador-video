@@ -18,7 +18,8 @@ dist/
 installer/Output/
 *.exe
 
-# Binarios de terceros que no se distribuyen con el proyecto (FFmpeg es externo)
+# Binarios de FFmpeg para empaquetar: se colocan en bin/ y no se versionan.
+# La build usada se indica en el README y en THIRD_PARTY_NOTICES.md.
 ffmpeg.exe
 ffprobe.exe
 

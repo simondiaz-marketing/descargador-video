@@ -4,7 +4,7 @@ Aplicación de escritorio local (Python + Tkinter) para descargar video o audio
 desde YouTube y otros sitios compatibles con [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 No abre puertos ni servidores: todo se ejecuta en tu equipo.
 
-Versión actual: **0.1.0**.
+Versión actual: **0.2.0**.
 
 ## Instalación en Windows (instalador)
 
@@ -21,7 +21,7 @@ Versión actual: **0.1.0**.
    descargas.
 
 Requisitos del instalador: Windows de 64 bits. El ejecutable instalado no
-necesita tener Python instalado.
+necesita tener Python ni FFmpeg instalados: ambos van incluidos.
 
 ### Aviso de SmartScreen y antivirus
 
@@ -39,25 +39,21 @@ Para continuar con el aviso de SmartScreen, pulsa **Más información → Ejecut
 de todos modos** solo si el hash coincide. No es necesario desactivar la
 protección del sistema.
 
-### FFmpeg (dependencia externa)
+### FFmpeg incluido
 
-**FFmpeg no va incluido** en el instalador ni en el ejecutable. Es necesario
-para convertir audio a MP3/M4A/OPUS/WAV y para unir video y audio. Instálalo
-por separado, por ejemplo:
+El instalador incluye **FFmpeg 9.1** (build GPLv3 `essentials` de gyan.dev) en
+la subcarpeta `bin\` de la instalación, junto con `ffmpeg.exe` y `ffprobe.exe`.
+No hace falta instalarlo por separado ni modificar el `PATH`.
 
-```bash
-winget install yt-dlp.FFmpeg
-```
-
-También puedes descargarlo desde [ffmpeg.org](https://ffmpeg.org/download.html)
-y agregarlo al `PATH`, o copiar `ffmpeg.exe` y `ffprobe.exe` junto al ejecutable
-de la aplicación (o en una subcarpeta `bin/` a su lado).
-
-Orden de búsqueda de `ffmpeg.exe` en el código:
+FFmpeg se usa para convertir audio a MP3/M4A/OPUS/WAV y para unir video y audio.
+La aplicación busca `ffmpeg.exe` en este orden:
 
 1. Junto al ejecutable (`ffmpeg.exe` en la carpeta de la aplicación).
-2. En la subcarpeta `bin/` junto al ejecutable.
+2. En la subcarpeta `bin/` junto al ejecutable (donde lo instala el instalador).
 3. En el `PATH` del sistema.
+
+Al ejecutar desde el código fuente sin la carpeta `bin/`, instala FFmpeg aparte
+o coloca `ffmpeg.exe` y `ffprobe.exe` en `bin/` (ver Compilación).
 
 ## Ubicación de los datos
 
@@ -90,7 +86,8 @@ Requisitos para desarrollo:
 
 - Python 3.11 o superior (probado con 3.14.11)
 - Tkinter (incluido en la instalación estándar de Python en Windows)
-- FFmpeg en el `PATH` o junto al ejecutable (ver arriba)
+- FFmpeg incluido en el instalador; para ejecutar desde el código, FFmpeg en el
+  `PATH` o en `bin/` (ver arriba)
 
 ```bash
 python -m venv .venv
@@ -109,7 +106,11 @@ app/historial.py               Historial persistente
 app/registro.py                Registro de errores
 app/ui.py                      Interfaz Tkinter
 assets/                        Icono y casillas del tema oscuro
+bin/                           FFmpeg y FFprobe locales para empaquetar (ignorada por Git)
 config.example.json            Plantilla de configuración sin datos personales
+LICENSE                        Licencia MIT del código propio
+THIRD_PARTY_NOTICES.md         Avisos y licencias de componentes de terceros
+licenses/                      Textos completos de licencias de terceros
 DescargadorVideo.spec          Especificación de PyInstaller
 installer/DescargadorVideo.iss Script de Inno Setup
 docs/build_log.md              Registro de construcción y verificación
@@ -197,21 +198,38 @@ python -m pip install -r requirements-build.txt
 python -m pytest -q -p no:cacheprovider
 ```
 
-### 2. Generar el ejecutable con PyInstaller
+### 2. Colocar FFmpeg para empaquetar
+
+El instalador incluye FFmpeg, pero sus binarios no se guardan en Git. Antes de
+generar el ejecutable, descarga la build GPLv3 `essentials` de 64 bits desde
+https://www.gyan.dev/ffmpeg/builds/ (para esta versión se usó
+`ffmpeg-9.1-essentials_build.zip`), descomprímela y copia `ffmpeg.exe` y
+`ffprobe.exe` en la carpeta `bin/` en la raíz del proyecto:
+
+```text
+bin/ffmpeg.exe
+bin/ffprobe.exe
+```
+
+La carpeta `bin/` está ignorada por Git. La build usada y sus enlaces de código
+fuente están documentados en `THIRD_PARTY_NOTICES.md`.
+
+### 3. Generar el ejecutable con PyInstaller
 
 ```bash
 pyinstaller --noconfirm --clean DescargadorVideo.spec
 ```
 
 El `.spec` genera la carpeta `dist/DescargadorVideo/` con
-`DescargadorVideo.exe`, `_internal/yt_dlp`, los recursos de `assets/` y
-`config.example.json`. El ejecutable no necesita Python instalado, pero sí
-FFmpeg externo.
+`DescargadorVideo.exe`, `_internal/yt_dlp`, los recursos de `assets/`,
+`config.example.json`, `bin/ffmpeg.exe`, `bin/ffprobe.exe`, `LICENSE`,
+`THIRD_PARTY_NOTICES.md` y `licenses/`. El ejecutable no necesita Python
+instalado ni FFmpeg instalado en el sistema.
 
 `dist/` y `build/` están ignorados por Git y se regeneran con el comando
 anterior. No publiques esas carpetas en el repositorio.
 
-### 3. Generar el instalador con Inno Setup
+### 4. Generar el instalador con Inno Setup
 
 Instala **Inno Setup 6** (probado con 6.7.4) con el idioma español. Desde la
 raíz del proyecto:
@@ -234,21 +252,25 @@ sha256sum installer/Output/DescargadorVideo-Setup.exe
 ```
 
 El script `installer/DescargadorVideo.iss` copia todo el contenido de
-`dist/DescargadorVideo/`, crea los accesos directos, incluye el desinstalador y
-no borra los datos del usuario. Si cambias código, recursos o el `.spec`,
-vuelve a generar `dist/` antes de recompilar el instalador.
+`dist/DescargadorVideo/` (incluidos `bin/ffmpeg.exe`, `bin/ffprobe.exe` y los
+avisos legales), crea los accesos directos, incluye el desinstalador y no borra
+los datos del usuario. Si cambias código, recursos o el `.spec`, vuelve a
+generar `dist/` antes de recompilar el instalador.
 
-## Licencias y componentes de terceros
+## Licencias
 
-- **yt-dlp**: se distribuye bajo la licencia **Unlicense** (dedicación al dominio
-  público). Consulta el proyecto [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp)
-  para el texto completo.
-- **FFmpeg**: es una dependencia externa y **no se empaqueta** con la
-  aplicación. La build detectada durante el empaquetado fue
-  `win64-gpl` (GPLv3, `N-129398-gbfce5ca571-20261129`). Si el usuario instala
-  otra build, prevalecen los términos de esa build. Si en el futuro se
-  distribuyera FFmpeg junto con la aplicación, habría que cumplir la GPLv3
-  (incluir avisos y licencia, y ofrecer el código fuente correspondiente).
-- **Python, Tkinter y las dependencias empaquetadas**: cada componente mantiene
+- **Código propio de Descargador de video:** licencia **MIT**. Consulta
+  `LICENSE`.
+- **FFmpeg (incluido):** FFmpeg 9.1, build `9.1-essentials_build-www.gyan.dev`
+  con `--enable-gpl --enable-version3`, se distribuye bajo **GPLv3** en
+  `bin/ffmpeg.exe` y `bin/ffprobe.exe`, sin modificaciones. Se incluyen
+  `licenses/GPL-3.0.txt`, `licenses/FFmpeg-README.txt` y
+  `THIRD_PARTY_NOTICES.md` con la versión, el origen de la build y los enlaces
+  al código fuente correspondiente y a los scripts de compilación. La licencia
+  MIT del proyecto no sustituye las obligaciones de la GPLv3 de FFmpeg.
+- **yt-dlp:** licencia **Unlicense** (dedicación al dominio público). Texto en
+  `licenses/yt-dlp-UNLICENSE.txt`; proyecto
+  [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp).
+- **Python, Tkinter y las dependencias empaquetadas:** cada componente mantiene
   su propia licencia. El ejecutable de PyInstaller incluye el intérprete de
   Python y las bibliotecas de yt-dlp instaladas en el entorno de compilación.

@@ -337,3 +337,22 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
 
 
 
+
+## Versión 0.2.0 — FFmpeg incluido y licencias
+
+- **Fecha:** 2026-12-21.
+- Decisión del usuario: código propio bajo **MIT** y FFmpeg empaquetado bajo **GPLv3**.
+- Build de FFmpeg elegida: `9.1-essentials_build-www.gyan.dev` (64 bits, estática, GPLv3, origen https://www.gyan.dev/ffmpeg/builds/).
+  - `ffmpeg.exe`: 110.590.976 bytes, SHA-256 `ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07`.
+  - `ffprobe.exe`: 110.374.912 bytes, SHA-256 `df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08`.
+  - Los binarios se colocan en `bin/` (ignorada por Git) y el `.spec` los copia a `dist/DescargadorVideo/bin/` junto con `LICENSE`, `THIRD_PARTY_NOTICES.md` y `licenses/`.
+- Archivos nuevos versionados: `LICENSE` (MIT), `THIRD_PARTY_NOTICES.md`, `licenses/GPL-3.0.txt`, `licenses/FFmpeg-README.txt`, `licenses/yt-dlp-UNLICENSE.txt`.
+- Documentación actualizada: README (FFmpeg incluido, orden de búsqueda, compilación, licencias) y versión `0.2.0` en `app/config.py`, `app/__init__.py` e `installer/DescargadorVideo.iss`.
+- Suite completa: **138 pruebas superadas**.
+- PyInstaller (`pyinstaller --noconfirm --clean DescargadorVideo.spec`): código 0; `dist/DescargadorVideo/` ≈260 MB (incluye `bin/ffmpeg.exe` y `bin/ffprobe.exe` de 106 MB cada uno); sin datos de usuario.
+- Inno Setup 6.7.4: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.684.527 bytes** (≈77,9 MiB), SHA-256 `95dbc503d1d0b58a197c170dcde3ab7c8c8617aacd39884684dd92cdefb2f6f8`.
+- Prueba aislada del instalador en carpeta temporal:
+  - Instalación silenciosa código 0; instalados ejecutable, desinstalador, `bin/ffmpeg.exe`, `bin/ffprobe.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/*`, `_internal/yt_dlp` y `_internal/config.example.json`.
+  - `bin/ffmpeg.exe -version` respondió `ffmpeg version 9.1-essentials_build-www.gyan.dev`.
+  - La app instalada abrió la ventana `Descargador de video 0.2.0` con `APPDATA`, `USERPROFILE` y `LOCALAPPDATA` redirigidos; creó datos solo en las carpetas temporales y nada junto al ejecutable.
+  - Desinstalación silenciosa código 0; carpeta temporal eliminada; datos reales del usuario intactos.
