@@ -1,0 +1,6 @@
+# Dependencias del proyecto (se instalan dentro de .venv)
+# Tkinter viene incluido con Python; no se instala con pip.
+# yt-dlp se fija a una versión concreta por reproducibilidad.
+# Nota: YouTube cambia a menudo; si falla, subir a la última con
+#   .venv/Scripts/python -m pip install -U yt-dlp
+yt-dlp==2026.12.12

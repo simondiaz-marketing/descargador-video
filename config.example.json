@@ -1,0 +1,19 @@
+{
+  "download_dir": "",
+  "mode": "video",
+  "video_quality": "1080",
+  "subtitulos": true,
+  "subtitulos_formato": "srt",
+  "incrustar_subtitulos": false,
+  "portada": false,
+  "guardar_miniatura": false,
+  "metadatos": false,
+  "abrir_al_terminar": false,
+  "playlist": false,
+  "recortar": false,
+  "recorte_inicio": "",
+  "recorte_fin": "",
+  "cookies": "ninguno",
+  "audio_format": "mp3",
+  "audio_bitrate": "192"
+}

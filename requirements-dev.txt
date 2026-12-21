@@ -1,0 +1,4 @@
+# Dependencias solo para desarrollo y pruebas (no necesarias para usar la app).
+# Instalar dentro del entorno virtual:
+#   .venv/Scripts/python -m pip install -r requirements-dev.txt
+pytest==9.2.0

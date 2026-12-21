@@ -1,0 +1,15 @@
+# Configuración de gitleaks para el hook local de commits.
+# Mantiene el conjunto de reglas por defecto y excluye artefactos locales que
+# no se versionan (entorno virtual y salidas de PyInstaller): sus librerías de
+# terceros contienen fixtures con cadenas que disparan falsos positivos.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Artefactos locales no versionados"
+paths = [
+  '''(^|[/\\])\.venv([/\\]|$)''',
+  '''(^|[/\\])build([/\\]|$)''',
+  '''(^|[/\\])dist([/\\]|$)''',
+  '''(^|[/\\])\.pytest_cache([/\\]|$)''',
+]

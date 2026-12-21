@@ -1,0 +1,627 @@
+"""Núcleo de descarga basado en yt-dlp, independiente de la interfaz.
+
+Expone dos piezas:
+- ``crear_opciones``: construye el diccionario de opciones de ``YoutubeDL``.
+- ``descargar``: ejecuta la descarga y devuelve la ruta final del archivo.
+
+Los errores se traducen a excepciones propias para que la interfaz (y las
+pruebas) puedan distinguir URL inválida, FFmpeg ausente, video restringido y
+fallos de red sin inspeccionar mensajes de yt-dlp.
+"""
+
+from __future__ import annotations
+
+import glob
+import html
+import re
+import shutil
+import sys
+import threading
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlparse
+
+import yt_dlp
+from yt_dlp.utils import DownloadError
+
+from app import config
+from app.config import (
+    AUDIO_BITRATES,
+    AUDIO_FORMATOS,
+    CALIDADES,
+    DOWNLOAD_DIR,
+    SUBTITULOS_FORMATOS,
+)
+
+# Altura numérica de cada calidad ofrecida por la interfaz.
+ALTURAS = {calidad: int(calidad) for calidad in CALIDADES}
+
+FORMATOS = ("video", "audio", "subtitulos")
+
+SUBTITULOS_IDIOMAS = ("es", "en")
+
+NAVEGADORES_COOKIES = ("chrome", "edge", "firefox")
+
+
+# --------------------------------------------------------------------------
+# Errores
+# --------------------------------------------------------------------------
+class ErrorDescarga(Exception):
+    """Base de todos los errores controlados de la descarga."""
+
+
+class URLInvalida(ErrorDescarga):
+    """La URL no es http(s) o no tiene dominio."""
+
+
+class FFmpegAusente(ErrorDescarga):
+    """FFmpeg no está en el PATH: no hay MP3 ni unión de video+audio."""
+
+
+class VideoRestringido(ErrorDescarga):
+    """El video es privado, de pago, geobloqueado o no existe."""
+
+
+class ErrorDeRed(ErrorDescarga):
+    """No se pudo conectar con el sitio."""
+
+
+class DescargaCancelada(ErrorDescarga):
+    """El usuario canceló la descarga en curso."""
+
+
+# --------------------------------------------------------------------------
+# Utilidades
+# --------------------------------------------------------------------------
+def url_valida(url: str) -> bool:
+    """True si la cadena es una URL http(s) con dominio."""
+    if not url or not url.strip():
+        return False
+    partes = urlparse(url.strip())
+    return partes.scheme in ("http", "https") and bool(partes.netloc)
+
+
+def ruta_ffmpeg_local() -> Path | None:
+    """Busca ffmpeg junto al ejecutable/proyecto o en su subcarpeta ``bin``."""
+    nombre = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    for carpeta in (config.BASE_DIR, config.BASE_DIR / "bin"):
+        candidato = carpeta / nombre
+        if candidato.is_file():
+            return candidato
+    return None
+
+
+def ffmpeg_disponible() -> bool:
+    """True si ``ffmpeg`` está en el PATH o junto al ejecutable."""
+    return shutil.which("ffmpeg") is not None or ruta_ffmpeg_local() is not None
+
+
+def _formato_video(altura: int | None) -> str:
+    """Selector de formato para MP4 compatible (H.264 + AAC como preferencia).
+
+    Orden de preferencia:
+    1. H.264 (avc1) + audio AAC (m4a): se reproduce en cualquier reproductor.
+    2. Mejor video a esa altura + audio AAC (1440/2160 no tienen H.264).
+    3. Mejor video + mejor audio (último recurso si no hay AAC).
+    4. Mejor archivo único (progresivo) a esa altura.
+    """
+    filtro = f"[height<={altura}]" if altura is not None else ""
+    return (
+        f"bestvideo{filtro}[vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+        f"bestvideo{filtro}+bestaudio[acodec^=mp4a]/"
+        f"bestvideo{filtro}+bestaudio/"
+        f"best{filtro}"
+    )
+
+
+def _crear_hook_progreso(al_progreso: Callable[[dict], None] | None):
+    """Envuelve el callback del usuario para no romper la descarga si falla."""
+    if al_progreso is None:
+        return None
+
+    def hook(estado: dict) -> None:
+        try:
+            al_progreso(estado)
+        except Exception:  # un fallo en la UI nunca debe abortar la descarga
+            pass
+
+    return hook
+
+
+# --------------------------------------------------------------------------
+# Opciones
+# --------------------------------------------------------------------------
+def _segundos(texto: str) -> int:
+    """Convierte ``mm:ss`` o ``hh:mm:ss`` (o segundos sueltos) a segundos."""
+    partes = texto.strip().split(":")
+    if not 1 <= len(partes) <= 3 or any(not p.isdigit() for p in partes):
+        raise ValueError(f"Tiempo inválido: {texto!r} (usa mm:ss o hh:mm:ss)")
+    valores = [int(p) for p in partes]
+    if len(valores) == 3:
+        return valores[0] * 3600 + valores[1] * 60 + valores[2]
+    if len(valores) == 2:
+        return valores[0] * 60 + valores[1]
+    return valores[0]
+
+
+def _validar_recorte(recorte: tuple[str, str]) -> None:
+    inicio, fin = recorte
+    if _segundos(inicio) >= _segundos(fin):
+        raise ValueError("El inicio del recorte debe ser anterior al fin.")
+
+
+def _crear_rango(recorte: tuple[str, str]):
+    """Devuelve la función ``download_ranges`` que espera yt-dlp."""
+    inicio, fin = _segundos(recorte[0]), _segundos(recorte[1])
+
+    def rango(_info: dict, _ydl) -> list[dict]:
+        return [{"start_time": inicio, "end_time": fin}]
+
+    return rango
+
+
+def _crear_hook_cancelacion(cancelacion: threading.Event | None):
+    """Devuelve un hook que aborta la descarga si el evento está activo."""
+    if cancelacion is None:
+        return None
+
+    def hook(_estado: dict) -> None:
+        if cancelacion.is_set():
+            raise DescargaCancelada("Descarga cancelada por el usuario.")
+
+    return hook
+
+
+_TIEMPO_SUBTITULO = re.compile(
+    r"^\s*\d{1,2}:\d{2}(?::\d{2})?[\.,]\d{3}\s*-->\s*\d{1,2}:\d{2}"
+)
+_ETIQUETA_SUBTITULO = re.compile(r"<[^>]+>")
+
+
+def _texto_desde_subtitulos(contenido: str) -> str:
+    """Convierte el contenido de un VTT/SRT en texto plano legible.
+
+    Quita cabeceras, tiempos, etiquetas de estilo y líneas repetidas
+    (los subtítulos automáticos de YouTube suelen repetir la línea anterior).
+    """
+    lineas: list[str] = []
+    for linea in contenido.splitlines():
+        limpia = linea.strip()
+        if not limpia:
+            continue
+        if limpia.upper().startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
+            continue
+        if _TIEMPO_SUBTITULO.match(limpia) or limpia.isdigit():
+            continue
+        limpia = html.unescape(_ETIQUETA_SUBTITULO.sub("", limpia)).strip()
+        if not limpia:
+            continue
+        if lineas and lineas[-1] == limpia:
+            continue
+        lineas.append(limpia)
+    return "\n".join(lineas) + ("\n" if lineas else "")
+
+
+def _rutas_subtitulos(carpeta: Path, info: dict, ruta_video: Path | None) -> list[Path]:
+    """Devuelve los archivos de subtítulo asociados a la descarga."""
+    encontrados: set[Path] = set()
+    solicitados = info.get("requested_subtitles") or {}
+    if isinstance(solicitados, dict):
+        for datos in solicitados.values():
+            if isinstance(datos, dict) and datos.get("filepath"):
+                encontrados.add(Path(datos["filepath"]))
+    if ruta_video is not None:
+        base = ruta_video.with_suffix("").name
+        for extension in ("vtt", "srt", "ass", "lrc"):
+            patron = f"{glob.escape(base)}.*.{extension}"
+            encontrados.update(carpeta.glob(patron))
+    return sorted(
+        ruta
+        for ruta in encontrados
+        if ruta.is_file() and ruta.suffix.lower() in (".vtt", ".srt", ".ass", ".lrc")
+    )
+
+
+def _convertir_subtitulos_a_txt(
+    carpeta: Path, info: dict, ruta_video: Path | None
+) -> list[Path]:
+    """Convierte los subtítulos descargados a ``.txt`` y elimina el original."""
+    convertidos: list[Path] = []
+    for ruta in _rutas_subtitulos(carpeta, info, ruta_video):
+        try:
+            contenido = ruta.read_text(encoding="utf-8", errors="replace")
+            destino = ruta.with_suffix(".txt")
+            destino.write_text(_texto_desde_subtitulos(contenido), encoding="utf-8")
+            ruta.unlink()
+        except OSError:
+            continue
+        convertidos.append(destino)
+    return convertidos
+
+
+def crear_opciones(
+    url: str,
+    formato: str = "video",
+    calidad: str = "1080",
+    subtitulos: bool = False,
+    subtitulos_formato: str = "srt",
+    carpeta_salida: str | Path = DOWNLOAD_DIR,
+    al_progreso: Callable[[dict], None] | None = None,
+    noplaylist: bool = True,
+    formato_audio: str = "mp3",
+    bitrate_audio: str = "192",
+    cancelacion: threading.Event | None = None,
+    incrustar_subtitulos: bool = False,
+    portada: bool = False,
+    guardar_miniatura: bool = False,
+    metadatos: bool = False,
+    recorte: tuple[str, str] | None = None,
+    cookies: str | None = None,
+    subtitulos_automaticos: bool = True,
+) -> dict:
+    """Devuelve las opciones de ``yt_dlp.YoutubeDL`` para esta descarga.
+
+    Parámetros
+    ----------
+    url: dirección del video.
+    formato: ``"video"`` (MP4) o ``"audio"`` (MP3 192 kbps).
+    calidad: ``"360"``, ``"720"``, ``"1080"``, ``"1440"``, ``"2160"`` o
+        ``"best"`` para la máxima disponible.
+    subtitulos: descarga subtítulos en español e inglés.
+    carpeta_salida: destino de los archivos.
+    al_progreso: callback que recibe el diccionario de estado de yt-dlp.
+    """
+    if formato not in FORMATOS:
+        raise ValueError(f"Formato no soportado: {formato!r}")
+    if calidad not in (*CALIDADES, "best"):
+        raise ValueError(f"Calidad no soportada: {calidad!r}")
+    if formato_audio not in AUDIO_FORMATOS:
+        raise ValueError(f"Formato de audio no soportado: {formato_audio!r}")
+    if bitrate_audio not in AUDIO_BITRATES:
+        raise ValueError(f"Bitrate de audio no soportado: {bitrate_audio!r}")
+    if subtitulos_formato not in SUBTITULOS_FORMATOS:
+        raise ValueError(
+            f"Formato de subtítulos no soportado: {subtitulos_formato!r}"
+        )
+    if cookies is not None and cookies != "ninguno" and cookies not in NAVEGADORES_COOKIES:
+        raise ValueError(f"Navegador de cookies no soportado: {cookies!r}")
+    if recorte is not None:
+        _validar_recorte(recorte)
+    if not url_valida(url):
+        raise URLInvalida(f"URL inválida: {url!r}")
+
+    carpeta = Path(carpeta_salida)
+    opciones: dict = {
+        "outtmpl": str(carpeta / "%(title)s [%(id)s].%(ext)s"),
+        "noplaylist": noplaylist,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        # Evita que yt-dlp use un archivo de configuración ajeno al proyecto.
+        "ignoreconfig": True,
+        # Sin caché en el perfil del usuario: todo lo escribe en la salida.
+        "cachedir": False,
+    }
+
+    if formato == "subtitulos":
+        opciones["skip_download"] = True
+        subtitulos = True  # el modo solo subtítulos implica descargarlos
+    elif formato == "audio":
+        opciones.update(
+            {
+                "format": "bestaudio/best",
+                "postprocessors": [
+                    {
+                        "key": "FFmpegExtractAudio",
+                        "preferredcodec": formato_audio,
+                        "preferredquality": bitrate_audio,
+                    }
+                ],
+            }
+        )
+    else:
+        opciones["format"] = _formato_video(ALTURAS.get(calidad))
+        opciones["merge_output_format"] = "mp4"
+
+    if subtitulos:
+        opciones["writesubtitles"] = True
+        if subtitulos_automaticos:
+            opciones["writeautomaticsub"] = True
+        opciones["subtitleslangs"] = list(SUBTITULOS_IDIOMAS)
+        # Para TXT descargamos primero VTT/SRT y lo convertimos nosotros.
+        formato_ytdlp = "vtt" if subtitulos_formato == "txt" else subtitulos_formato
+        opciones["subtitlesformat"] = f"{formato_ytdlp}/best"
+        if incrustar_subtitulos and formato != "subtitulos":
+            # embedsubtitles añade FFmpegEmbedSubtitle; mantiene el texto aparte.
+            opciones["embedsubtitles"] = True
+
+    posprocesadores = opciones.setdefault("postprocessors", [])
+    if subtitulos and subtitulos_formato == "srt":
+        # yt-dlp suele recibir VTT; FFmpeg lo convierte a SRT y borra el VTT.
+        posprocesadores.append({"key": "FFmpegSubtitlesConvertor", "format": "srt"})
+    if formato == "video" and (portada or guardar_miniatura):
+        opciones["writethumbnail"] = True
+        if portada:
+            # already_have_thumbnail evita que yt-dlp borre la miniatura tras incrustarla.
+            posprocesadores.append(
+                {"key": "EmbedThumbnail", "already_have_thumbnail": guardar_miniatura}
+            )
+    if metadatos and formato != "subtitulos":
+        posprocesadores.append({"key": "FFmpegMetadata"})
+    if not posprocesadores:
+        opciones.pop("postprocessors")
+
+    if recorte is not None and formato != "subtitulos":
+        opciones["download_ranges"] = _crear_rango(recorte)
+        opciones["force_keyframes_at_cuts"] = True
+
+    if cookies and cookies != "ninguno":
+        opciones["cookiesfrombrowser"] = (cookies,)
+
+    # El hook de cancelación va primero para abortar antes de seguir.
+    hooks = []
+    hook_cancelacion = _crear_hook_cancelacion(cancelacion)
+    if hook_cancelacion is not None:
+        hooks.append(hook_cancelacion)
+    hook = _crear_hook_progreso(al_progreso)
+    if hook is not None:
+        hooks.append(hook)
+    if hooks:
+        opciones["progress_hooks"] = hooks
+
+    return opciones
+
+
+# --------------------------------------------------------------------------
+# Descarga
+# --------------------------------------------------------------------------
+def _clasificar_error(mensaje: str) -> ErrorDescarga:
+    """Traduce el mensaje de yt-dlp a una excepción propia."""
+    texto = mensaje.lower()
+
+    if "cancelada" in texto:
+        return DescargaCancelada("Descarga cancelada por el usuario.")
+    if "ffmpeg" in texto or "ffprobe" in texto:
+        return FFmpegAusente(
+            "FFmpeg no está disponible o es demasiado antiguo. "
+            "Instálalo y añádelo al PATH."
+        )
+    if any(
+        clave in texto
+        for clave in (
+            "private video",
+            "sign in to confirm your age",
+            "age-restricted",
+            "members-only",
+            "join this channel",
+            "video unavailable",
+            "this video is unavailable",
+            "not available in your country",
+            "available in your country",
+            "has been removed",
+            "requested format is not available",
+            "unsupported url",
+        )
+    ):
+        return VideoRestringido(f"No se puede descargar este video: {mensaje}")
+    if any(
+        clave in texto
+        for clave in (
+            "urlopen error",
+            "timed out",
+            "connection",
+            "getaddrinfo",
+            "name resolution",
+            "temporary failure",
+            "http error 5",
+            "network is unreachable",
+        )
+    ):
+        return ErrorDeRed(f"Problema de conexión: {mensaje}")
+
+    return ErrorDescarga(f"Fallo la descarga: {mensaje}")
+
+
+def descargar(
+    url: str,
+    formato: str = "video",
+    calidad: str = "1080",
+    subtitulos: bool = False,
+    subtitulos_formato: str = "srt",
+    carpeta_salida: str | Path = DOWNLOAD_DIR,
+    al_progreso: Callable[[dict], None] | None = None,
+    formato_audio: str = "mp3",
+    bitrate_audio: str = "192",
+    cancelacion: threading.Event | None = None,
+    noplaylist: bool = True,
+    incrustar_subtitulos: bool = False,
+    portada: bool = False,
+    guardar_miniatura: bool = False,
+    metadatos: bool = False,
+    recorte: tuple[str, str] | None = None,
+    cookies: str | None = None,
+) -> Path:
+    """Descarga ``url`` y devuelve la ruta del archivo final.
+
+    Lanza ``ErrorDescarga`` (o una subclase) ante cualquier problema conocido.
+    Si ``cancelacion`` se activa, aborta con ``DescargaCancelada``.
+    """
+    opciones = crear_opciones(
+        url,
+        formato=formato,
+        calidad=calidad,
+        subtitulos=subtitulos,
+        subtitulos_formato=subtitulos_formato,
+        carpeta_salida=carpeta_salida,
+        al_progreso=al_progreso,
+        noplaylist=noplaylist,
+        formato_audio=formato_audio,
+        bitrate_audio=bitrate_audio,
+        cancelacion=cancelacion,
+        incrustar_subtitulos=incrustar_subtitulos,
+        portada=portada,
+        guardar_miniatura=guardar_miniatura,
+        metadatos=metadatos,
+        recorte=recorte,
+        cookies=cookies,
+    )
+    if cancelacion is not None and cancelacion.is_set():
+        raise DescargaCancelada("Descarga cancelada por el usuario.")
+
+    if not ffmpeg_disponible():
+        raise FFmpegAusente(
+            "FFmpeg no está en el PATH; es necesario para el MP3 y para unir "
+            "video y audio."
+        )
+
+    carpeta = Path(carpeta_salida)
+    carpeta.mkdir(parents=True, exist_ok=True)
+
+    # Si FFmpeg viaja junto al ejecutable, se le indica a yt-dlp dónde está.
+    ffmpeg_local = ruta_ffmpeg_local()
+    if ffmpeg_local is not None:
+        opciones["ffmpeg_location"] = str(ffmpeg_local)
+
+    try:
+        with yt_dlp.YoutubeDL(opciones) as ydl:
+            info = ydl.extract_info(url, download=True)
+            if info is None:
+                raise ErrorDescarga("yt-dlp no devolvió información del video.")
+            if "entries" in info:  # lista: tomamos el primer elemento
+                info = next(iter(info["entries"]))
+            ruta = _ruta_final(ydl, info)
+            if subtitulos and subtitulos_formato == "txt":
+                convertidos = _convertir_subtitulos_a_txt(carpeta, info, ruta)
+                if formato == "subtitulos" and convertidos:
+                    ruta = convertidos[0]
+            elif formato == "subtitulos":
+                subtitulos_descargados = _rutas_subtitulos(carpeta, info, ruta)
+                if subtitulos_descargados:
+                    ruta = subtitulos_descargados[0]
+    except DescargaCancelada:
+        raise
+    except DownloadError as exc:
+        raise _clasificar_error(str(exc)) from exc
+
+    if ruta is None or not Path(ruta).exists():
+        raise ErrorDescarga("La descarga terminó pero no se encontró el archivo.")
+    return Path(ruta)
+
+
+def obtener_info(url: str) -> dict:
+    """Consulta los metadatos del video sin descargarlo.
+
+    Devuelve ``{"titulo", "canal", "duracion"}``; ``duracion`` puede ser None.
+    """
+    if not url_valida(url):
+        raise URLInvalida(f"URL inválida: {url!r}")
+    opciones = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "ignoreconfig": True,
+        "cachedir": False,
+        "skip_download": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opciones) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except DownloadError as exc:
+        raise _clasificar_error(str(exc)) from exc
+    if not info:
+        raise ErrorDescarga("yt-dlp no devolvió información del video.")
+    if "entries" in info:
+        info = next(iter(info["entries"]))
+        if not info:
+            raise ErrorDescarga("La lista de reproducción está vacía.")
+    subtitulos = []
+    automaticos = []
+    if info.get("subtitles"):
+        subtitulos = sorted(info["subtitles"].keys())
+    if info.get("automatic_captions"):
+        automaticos = sorted(info["automatic_captions"].keys())
+    return {
+        "titulo": info.get("title") or "",
+        "canal": info.get("channel") or info.get("uploader") or "",
+        "duracion": info.get("duration"),
+        "subtitulos": subtitulos,
+        "automaticos": automaticos,
+    }
+
+
+def _ruta_final(ydl: yt_dlp.YoutubeDL, info: dict) -> Path | None:
+    """Obtiene la ruta definitiva (ya posprocesada) del archivo descargado."""
+    descargas = info.get("requested_downloads") or []
+    if descargas and descargas[0].get("filepath"):
+        return Path(descargas[0]["filepath"])
+    if info.get("filepath"):
+        return Path(info["filepath"])
+    return Path(ydl.prepare_filename(info))
+
+
+# --------------------------------------------------------------------------
+# Prueba manual desde consola: python -m app.downloader <url> [opciones]
+# --------------------------------------------------------------------------
+def _main(argv: list[str]) -> int:
+    import argparse
+
+    analizador = argparse.ArgumentParser(description="Prueba del núcleo de descarga")
+    analizador.add_argument("url")
+    analizador.add_argument("--formato", choices=FORMATOS, default="video")
+    analizador.add_argument(
+        "--calidad", choices=[*CALIDADES, "best"], default="1080"
+    )
+    analizador.add_argument("--subtitulos", action="store_true")
+    analizador.add_argument(
+        "--subtitulos-formato", choices=config.SUBTITULOS_FORMATOS, default="srt"
+    )
+    analizador.add_argument("--formato-audio", choices=AUDIO_FORMATOS, default="mp3")
+    analizador.add_argument("--bitrate", choices=AUDIO_BITRATES, default="192")
+    analizador.add_argument("--incrustar-subtitulos", action="store_true")
+    analizador.add_argument("--portada", action="store_true")
+    analizador.add_argument("--guardar-miniatura", action="store_true")
+    analizador.add_argument("--metadatos", action="store_true")
+    analizador.add_argument("--recorte", nargs=2, metavar=("INICIO", "FIN"))
+    analizador.add_argument("--cookies", choices=NAVEGADORES_COOKIES)
+    analizador.add_argument("--playlist", action="store_true")
+    analizador.add_argument("--carpeta", default=str(DOWNLOAD_DIR))
+    args = analizador.parse_args(argv)
+
+    def mostrar(estado: dict) -> None:
+        if estado.get("status") == "downloading":
+            total = estado.get("total_bytes") or estado.get("total_bytes_estimate")
+            descargado = estado.get("downloaded_bytes", 0)
+            if total:
+                pct = descargado / total * 100
+                print(f"\r{pct:5.1f}%  {descargado}/{total} bytes", end="", flush=True)
+        elif estado.get("status") == "finished":
+            print("\nPosprocesando…")
+
+    try:
+        ruta = descargar(
+            args.url,
+            formato=args.formato,
+            calidad=args.calidad,
+            subtitulos=args.subtitulos,
+            subtitulos_formato=args.subtitulos_formato,
+            carpeta_salida=args.carpeta,
+            al_progreso=mostrar,
+            formato_audio=args.formato_audio,
+            bitrate_audio=args.bitrate,
+            noplaylist=not args.playlist,
+            incrustar_subtitulos=args.incrustar_subtitulos,
+            portada=args.portada,
+            guardar_miniatura=args.guardar_miniatura,
+            metadatos=args.metadatos,
+            recorte=tuple(args.recorte) if args.recorte else None,
+            cookies=args.cookies,
+        )
+    except ErrorDescarga as exc:
+        print(f"\nERROR ({type(exc).__name__}): {exc}")
+        return 1
+    print(f"\nArchivo: {ruta}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

@@ -1,0 +1,4 @@
+# Solo para generar el ejecutable (Fase 6). No hace falta para usar la app.
+#   .venv/Scripts/python -m pip install -r requirements-build.txt
+#   pyinstaller --noconfirm --clean DescargadorVideo.spec
+pyinstaller==6.22.3
