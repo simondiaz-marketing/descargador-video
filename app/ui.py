@@ -1654,10 +1654,8 @@ class Aplicacion(ttk.Frame):
             menu.grab_release()
 
     def _programar_actualizaciones(self) -> None:
-        """Comprueba si hay Release nueva al iniciar (como mucho una vez al día)."""
+        """Comprueba si hay Release nueva en cada arranque (si está activado)."""
         if not self.buscar_actualizaciones.get():
-            return
-        if not actualizaciones.debe_comprobar_automaticamente():
             return
         self._after_actualizaciones = self.raiz.after(
             1500, self._comprobar_actualizaciones_al_iniciar
@@ -1688,8 +1686,6 @@ class Aplicacion(ttk.Frame):
 
     def _trabajar_actualizacion(self, manual: bool) -> None:
         resultado = actualizaciones.comprobar(version_actual=config.APP_VERSION)
-        if resultado.estado != "error":
-            actualizaciones.registrar_comprobacion()
         self.cola.put((ACTUALIZACION, (manual, resultado)))
 
     def _aplicar_resultado_actualizacion(self, manual: bool, resultado) -> None:

@@ -85,7 +85,8 @@ def test_comprobar_devuelve_actualizacion_disponible():
     peticion, timeout = peticiones[0]
     assert peticion.full_url == actualizaciones.API_URL
     assert peticion.get_method() == "GET"
-    assert "DescargadorVideo/0.2.1" in peticion.get_header("User-agent")
+    assert peticion.get_header("User-agent") == "DescargadorVideo"
+    assert "0.2.1" not in str(peticion.headers)
     assert timeout == actualizaciones.TIMEOUT
 
 
@@ -126,35 +127,6 @@ def test_comprobar_respuesta_invalida_o_demasiado_grande():
         return _RespuestaFalsa(b"x" * (actualizaciones.MAX_RESPUESTA + 1))
 
     assert actualizaciones.comprobar("0.2.1", abrir=enorme).estado == "error"
-
-
-def test_estado_limita_comprobacion_automatica_a_intervalo(tmp_path):
-    ruta = tmp_path / "actualizaciones.json"
-    assert actualizaciones.debe_comprobar_automaticamente(1000, ruta=ruta) is True
-    assert actualizaciones.registrar_comprobacion(1000, ruta=ruta) is True
-    intervalo = actualizaciones.INTERVALO_AUTOMATICO
-    assert (
-        actualizaciones.debe_comprobar_automaticamente(
-            1000 + intervalo - 1, ruta=ruta
-        )
-        is False
-    )
-    assert (
-        actualizaciones.debe_comprobar_automaticamente(1000 + intervalo, ruta=ruta)
-        is True
-    )
-
-
-def test_estado_danado_se_ignora(tmp_path):
-    ruta = tmp_path / "actualizaciones.json"
-    ruta.write_text("{roto", encoding="utf-8")
-    assert actualizaciones.debe_comprobar_automaticamente(1, ruta=ruta) is True
-
-
-def test_registrar_comprobacion_no_lanza_si_no_puede_escribir(tmp_path):
-    bloqueo = tmp_path / "archivo"
-    bloqueo.write_text("x", encoding="utf-8")
-    assert actualizaciones.registrar_comprobacion(1, ruta=bloqueo / "estado.json") is False
 
 
 def test_mensaje_actualizacion_menciona_version_y_conserva_datos():

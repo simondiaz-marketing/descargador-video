@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import json
 import re
-import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
 
 from app import config
 
@@ -22,8 +20,6 @@ API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 ASSET_INSTALADOR = "DescargadorVideo-Setup.exe"
 
-ESTADO_FILE = config.USER_DATA_DIR / "actualizaciones.json"
-INTERVALO_AUTOMATICO = 24 * 60 * 60  # segundos entre comprobaciones al iniciar
 TIMEOUT = 6.0
 MAX_RESPUESTA = 512 * 1024
 MAX_NOTAS = 600
@@ -147,16 +143,17 @@ def comprobar(
     """
     version_actual = version_actual or config.APP_VERSION
     abrir = abrir or urllib.request.urlopen
-    peticion = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"DescargadorVideo/{version_actual}",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-        method="GET",
-    )
     try:
+        # User-Agent genérico: no se envía la versión instalada ni identificadores.
+        peticion = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "DescargadorVideo",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            method="GET",
+        )
         with abrir(peticion, timeout=timeout) as respuesta:
             crudo = respuesta.read(MAX_RESPUESTA + 1)
     except urllib.error.HTTPError as exc:
@@ -203,56 +200,6 @@ def comprobar(
     if actualizacion is None:
         return Resultado("actualizada", version_actual)
     return Resultado("disponible", version_actual, actualizacion=actualizacion)
-
-
-def _leer_estado(ruta: Path) -> dict:
-    try:
-        with ruta.open(encoding="utf-8") as archivo:
-            datos = json.load(archivo)
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(datos, dict):
-        return {}
-    ultima = datos.get("ultima_comprobacion")
-    if isinstance(ultima, bool) or not isinstance(ultima, (int, float)):
-        return {}
-    return {"ultima_comprobacion": float(ultima)}
-
-
-def debe_comprobar_automaticamente(
-    ahora: float | None = None,
-    *,
-    ruta: Path | None = None,
-    intervalo: float = INTERVALO_AUTOMATICO,
-) -> bool:
-    """True si no hay una comprobación reciente registrada."""
-    ahora = time.time() if ahora is None else ahora
-    estado = _leer_estado(ruta or ESTADO_FILE)
-    ultima = estado.get("ultima_comprobacion")
-    if ultima is None:
-        return True
-    return ahora - ultima >= intervalo
-
-
-def registrar_comprobacion(
-    ahora: float | None = None, *, ruta: Path | None = None
-) -> bool:
-    """Guarda la marca de tiempo de la última comprobación (atómica)."""
-    ahora = time.time() if ahora is None else ahora
-    ruta = ruta or ESTADO_FILE
-    temporal = ruta.with_name(ruta.name + ".tmp")
-    try:
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        with temporal.open("w", encoding="utf-8") as archivo:
-            json.dump({"ultima_comprobacion": float(ahora)}, archivo)
-        temporal.replace(ruta)
-    except (OSError, TypeError, ValueError):
-        try:
-            temporal.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return False
-    return True
 
 
 def mensaje_actualizacion(resultado: Resultado) -> str:

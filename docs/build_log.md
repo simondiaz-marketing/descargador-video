@@ -383,15 +383,16 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
   - Consulta `https://api.github.com/repos/simondiaz-marketing/descargador-video/releases/latest` por HTTPS (solo salida, sin sockets de escucha).
   - Compara versiones numéricas (`v0.3.0 > 0.2.1`) y extrae la página de la Release, las notas y el enlace del asset `DescargadorVideo-Setup.exe` si existe.
   - Devuelve un resultado controlado (`disponible`, `actualizada` o `error`) ante falta de red, límite de peticiones, HTTP 404 u otros errores.
-  - Guarda la última comprobación en `%APPDATA%\DescargadorVideo\actualizaciones.json` para no consultar más de una vez cada 24 horas.
+- La consulta se identifica con el `User-Agent` genérico `DescargadorVideo`, sin la versión instalada ni datos del equipo.
+- No guarda ningún archivo de estado: la comprobación ocurre en cada arranque (si está activada).
 - `app/config.py` y `config.example.json`: nuevo ajuste booleano `buscar_actualizaciones`, activado por defecto.
 - `app/ui.py`:
-  - Comprobación automática al iniciar (tras 1,5 s y como máximo una vez al día) en un hilo aparte; el resultado llega por la cola existente.
+  - Comprobación automática al iniciar (tras 1,5 s) en un hilo aparte; el resultado llega por la cola existente.
   - Menú **⋮**: versión instalada, **Buscar actualizaciones…** y casilla **Avisar de versiones nuevas al iniciar**.
   - Si hay versión nueva muestra las novedades y, solo si el usuario acepta, abre la página de la Release en el navegador. No descarga ni ejecuta el instalador automáticamente.
 - `installer/DescargadorVideo.iss`: `CloseApplications=yes` y `RestartApplications=yes` para cerrar la app abierta durante una actualización y reabrirla al terminar.
-- `README.md`: sección de actualización, privacidad de la consulta y ubicación de `actualizaciones.json`.
-- `tests/test_actualizaciones.py`: comparación de versiones, lectura de la Release, errores sin red/HTTP/JSON, límite de 24 horas, ajuste de configuración y diálogo de la interfaz con dobles de prueba.
+- `README.md`: sección de actualización, privacidad de la consulta y qué ve GitHub.
+- `tests/test_actualizaciones.py`: comparación de versiones, lectura de la Release, errores sin red/HTTP/JSON, desactivación de aviso y diálogo de la interfaz con dobles de prueba.
 
 ### Verificación
 
