@@ -2,7 +2,7 @@
   "download_dir": "",
   "mode": "video",
   "video_quality": "1080",
-  "subtitulos": true,
+  "subtitulos": false,
   "subtitulos_formato": "srt",
   "incrustar_subtitulos": false,
   "portada": false,

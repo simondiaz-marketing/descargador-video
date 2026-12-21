@@ -58,6 +58,10 @@ class FFmpegAusente(ErrorDescarga):
     """FFmpeg no está en el PATH: no hay MP3 ni unión de video+audio."""
 
 
+class SubtitulosNoDisponibles(ErrorDescarga):
+    """Falló la descarga o conversión de subtítulos; el video puede bajarse solo."""
+
+
 class VideoRestringido(ErrorDescarga):
     """El video es privado, de pago, geobloqueado o no existe."""
 
@@ -375,6 +379,21 @@ def crear_opciones(
 # --------------------------------------------------------------------------
 # Descarga
 # --------------------------------------------------------------------------
+def _es_error_subtitulos(mensaje: str) -> bool:
+    """True si el mensaje de yt-dlp corresponde a un fallo de subtítulos."""
+    texto = mensaje.lower()
+    return any(
+        clave in texto
+        for clave in (
+            "unable to download video subtitles",
+            "unable to download subtitles",
+            "error converting subtitles",
+            "subtitlesconvertor",
+            "subtitles for '",
+        )
+    )
+
+
 def _clasificar_error(mensaje: str) -> ErrorDescarga:
     """Traduce el mensaje de yt-dlp a una excepción propia."""
     texto = mensaje.lower()
@@ -501,7 +520,14 @@ def descargar(
     except DescargaCancelada:
         raise
     except DownloadError as exc:
-        raise _clasificar_error(str(exc)) from exc
+        mensaje = str(exc)
+        if (
+            subtitulos
+            and formato != "subtitulos"
+            and _es_error_subtitulos(mensaje)
+        ):
+            raise SubtitulosNoDisponibles(mensaje) from exc
+        raise _clasificar_error(mensaje) from exc
 
     if ruta is None or not Path(ruta).exists():
         raise ErrorDescarga("La descarga terminó pero no se encontró el archivo.")

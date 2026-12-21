@@ -22,6 +22,7 @@ from app import config, historial, registro
 from app.downloader import (
     DescargaCancelada,
     ErrorDescarga,
+    SubtitulosNoDisponibles,
     _segundos,
     descargar,
     obtener_info,
@@ -51,6 +52,7 @@ FIN = "fin"
 CANCELADA = "cancelada"
 INFO = "info"
 INFO_ERROR = "info_error"
+AVISO_SUBS = "aviso_subs"
 
 
 def aplicar_estilo(raiz: tk.Tk) -> ttk.Style:
@@ -876,6 +878,8 @@ class Aplicacion(ttk.Frame):
         self.hilo: threading.Thread | None = None
         self.ultima_descarga: Path | None = None
         self.cancelacion = threading.Event()
+        self._evento_subs = threading.Event()
+        self._respuesta_subs = False
         self._sondeo_activo = True
         self._after_info: str | None = None
         self._peticion_info = 0
@@ -2012,6 +2016,8 @@ class Aplicacion(ttk.Frame):
 
     def _lanzar_descarga(self, parametros: dict, item_id: str | None) -> None:
         self.cancelacion = threading.Event()
+        self._evento_subs = threading.Event()
+        self._respuesta_subs = False
         if item_id is None:
             self._parametros_actuales = parametros
         self._bloquear(True, mantener_formulario=item_id is not None)
@@ -2049,14 +2055,34 @@ class Aplicacion(ttk.Frame):
     # Hilo de descarga
     # ------------------------------------------------------------------
     def _trabajar(self, parametros: dict, item_id: str | None) -> None:
+        evento_subs = self._evento_subs
+
+        def progreso(estado: dict) -> None:
+            self.cola.put((PROGRESO, (item_id, dict(estado))))
+
         try:
-            ruta = descargar(
-                **parametros,
-                al_progreso=lambda estado: self.cola.put(
-                    (PROGRESO, (item_id, dict(estado)))
-                ),
-                cancelacion=self.cancelacion,
-            )
+            try:
+                ruta = descargar(
+                    **parametros,
+                    al_progreso=progreso,
+                    cancelacion=self.cancelacion,
+                )
+            except SubtitulosNoDisponibles as exc:
+                # La interfaz pregunta al usuario y despierta este evento.
+                self.cola.put((AVISO_SUBS, (item_id, (parametros, str(exc)))))
+                evento_subs.wait()
+                if not self._respuesta_subs:
+                    raise DescargaCancelada(
+                        "Descarga cancelada: subtítulos no disponibles."
+                    ) from exc
+                parametros_sin_subs = dict(parametros)
+                parametros_sin_subs["subtitulos"] = False
+                parametros_sin_subs["incrustar_subtitulos"] = False
+                ruta = descargar(
+                    **parametros_sin_subs,
+                    al_progreso=progreso,
+                    cancelacion=self.cancelacion,
+                )
         except DescargaCancelada:
             self.cola.put((CANCELADA, (item_id, "Descarga cancelada.")))
         except ErrorDescarga as exc:
@@ -2089,6 +2115,18 @@ class Aplicacion(ttk.Frame):
                     peticion, _mensaje = dato  # type: ignore[misc]
                     if peticion == self._peticion_info:
                         self.info_video.set("")
+                elif tipo == AVISO_SUBS:
+                    _item_id, datos = dato  # type: ignore[misc]
+                    parametros, detalle = datos
+                    self._mostrar_estado("Subtítulos no disponibles…", "error")
+                    self._respuesta_subs = preguntar_descargar_sin_subtitulos(
+                        self.raiz,
+                        parametros.get("formato", "video"),
+                        str(detalle),
+                    )
+                    if self._respuesta_subs:
+                        self._mostrar_estado("Descargando sin subtítulos…")
+                    self._evento_subs.set()
                 elif tipo in (ERROR, CANCELADA, FIN):
                     item_id, valor = dato  # type: ignore[misc]
                     self._resolver_item(tipo, item_id, valor)
@@ -2109,7 +2147,7 @@ class Aplicacion(ttk.Frame):
         elif tipo == CANCELADA:
             if item is not None:
                 item["estado"] = "cancelada"
-            self._terminar("Descarga cancelada.", "normal")
+            self._terminar(valor or "Descarga cancelada.", "normal")
         else:  # FIN
             self.barra["value"] = 100
             ruta = Path(valor)
@@ -2295,6 +2333,114 @@ class Aplicacion(ttk.Frame):
 # ----------------------------------------------------------------------
 # Acciones sobre el sistema operativo
 # ----------------------------------------------------------------------
+def etiqueta_descarga_sin_subtitulos(formato: str) -> str:
+    """Texto del botón que acepta continuar sin subtítulos."""
+    if formato == "audio":
+        return "Descargar solo el audio"
+    return "Descargar solo el video"
+
+
+def motivo_subtitulos_no_disponibles(detalle: str) -> str:
+    """Resumen en español del fallo de subtítulos devuelto por yt-dlp."""
+    texto = detalle.lower()
+    if "429" in texto:
+        return "El servicio respondió 429 (demasiadas peticiones)."
+    if "ffmpeg" in texto or "ffprobe" in texto:
+        return "No se pudieron convertir los subtítulos con FFmpeg."
+    return (
+        "Puede que el video no tenga subtítulos en español o inglés, "
+        "o que el servicio no los haya entregado."
+    )
+
+
+def preguntar_descargar_sin_subtitulos(
+    raiz: tk.Misc, formato: str = "video", detalle: str = ""
+) -> bool:
+    """Pregunta si continuar sin subtítulos. True = descargar solo el medio."""
+    etiqueta = etiqueta_descarga_sin_subtitulos(formato)
+    motivo = motivo_subtitulos_no_disponibles(detalle)
+    que = "el audio" if formato == "audio" else "el video"
+
+    dialogo = tk.Toplevel(raiz)
+    dialogo.withdraw()
+    dialogo.title("Subtítulos no disponibles")
+    dialogo.configure(bg=FONDO)
+    dialogo.transient(raiz)
+    dialogo.resizable(False, False)
+
+    marco = ttk.Frame(dialogo, padding=(20, 16))
+    marco.pack(fill="both", expand=True)
+    ttk.Label(
+        marco,
+        text="Subtítulos no disponibles",
+        style="Seccion.TLabel",
+        font=("Segoe UI", 12, "bold"),
+    ).pack(anchor="w")
+    ttk.Label(
+        marco,
+        text=f"No se pudieron descargar los subtítulos.\n\n{motivo}",
+        justify="left",
+        wraplength=440,
+        padding=(0, 8, 0, 6),
+    ).pack(anchor="w")
+    pregunta = ttk.Label(
+        marco,
+        text=f"¿Quieres descargar solo {que} sin subtítulos?",
+        style="TLabel",
+        foreground=TEXTO,
+        justify="left",
+        wraplength=440,
+    )
+    pregunta.pack(anchor="w", pady=(0, 14))
+
+    resultado = {"aceptar": False}
+
+    def aceptar(_evento=None) -> None:
+        resultado["aceptar"] = True
+        dialogo.destroy()
+
+    def rechazar(_evento=None) -> None:
+        dialogo.destroy()
+
+    botones = ttk.Frame(marco)
+    botones.pack(fill="x")
+    boton_aceptar = ttk.Button(
+        botones,
+        text=etiqueta,
+        style="Descargar.TButton",
+        command=aceptar,
+    )
+    boton_aceptar.pack(side="left", padx=(0, 8))
+    ttk.Button(
+        botones,
+        text="Cancelar descarga",
+        style="Secundario.TButton",
+        command=rechazar,
+    ).pack(side="left")
+
+    dialogo.protocol("WM_DELETE_WINDOW", rechazar)
+    dialogo.bind("<Escape>", rechazar)
+    dialogo.bind("<Return>", aceptar)
+
+    dialogo.update_idletasks()
+    try:
+        x = raiz.winfo_rootx() + max(
+            0, (raiz.winfo_width() - dialogo.winfo_reqwidth()) // 2
+        )
+        y = raiz.winfo_rooty() + max(
+            0, (raiz.winfo_height() - dialogo.winfo_reqheight()) // 2
+        )
+        dialogo.geometry(f"+{x}+{y}")
+    except tk.TclError:
+        pass
+
+    dialogo.deiconify()
+    dialogo.grab_set()
+    boton_aceptar.focus_set()
+    dialogo.wait_window()
+    return resultado["aceptar"]
+
+
 def abrir_archivo(ruta: Path) -> None:
     """Abre el archivo con el reproductor predeterminado del sistema."""
     if sys.platform == "win32":

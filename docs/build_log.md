@@ -356,3 +356,17 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
   - `bin/ffmpeg.exe -version` respondió `ffmpeg version 9.1-essentials_build-www.gyan.dev`.
   - La app instalada abrió la ventana `Descargador de video 0.2.0` con `APPDATA`, `USERPROFILE` y `LOCALAPPDATA` redirigidos; creó datos solo en las carpetas temporales y nada junto al ejecutable.
   - Desinstalación silenciosa código 0; carpeta temporal eliminada; datos reales del usuario intactos.
+
+## Versión 0.2.1 — Subtítulos desactivados por defecto y aviso de fallo
+
+- **Fecha:** 2026-12-21.
+- Subtítulos desactivados por defecto en `app/config.py` y `config.example.json`; los `config.json` existentes conservan su preferencia.
+- Si los subtítulos están activados y fallan (por ejemplo, error 429 de YouTube), `app/downloader.py` lanza `SubtitulosNoDisponibles` y la interfaz muestra un diálogo modal **«Subtítulos no disponibles»**:
+  - Aceptar: **Descargar solo el video** (o **Descargar solo el audio** en modo audio); reintenta sin subtítulos ni incrustación.
+  - Rechazar: **Cancelar descarga**.
+  - En modo solo subtítulos no se ofrece alternativa; se muestra el error normal.
+- README actualizado con el comportamiento de subtítulos y la sección **Actualizar desde una versión anterior**.
+- Suite completa: **145 pruebas superadas**. Prueba automática del diálogo: aceptar video, aceptar audio y rechazar.
+- Compilación local de prueba (sin publicar en ese momento): PyInstaller código 0; Inno Setup 6.7.4 código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.676.657 bytes**, SHA-256 `74c1ede7dd0d132d66502b4be2174c867ca60b6c3412ce26b0bc6b9a3b38bf99`.
+- Prueba aislada del instalador: instalación silenciosa código 0; plantilla con `"subtitulos": false`; `bin/ffmpeg.exe` presente; ventana `Descargador de video 0.2.1`; desinstalación código 0; carpeta temporal eliminada; datos reales intactos.
+- Publicación: commit en `main`, push a `origin` y Release `v0.2.1` con el instalador adjunto y las instrucciones de actualización.

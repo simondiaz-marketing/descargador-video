@@ -107,3 +107,18 @@ def test_etiqueta_menu_historial_recorta_texto_largo():
     recortado = ui._etiqueta_menu_historial({"titulo": largo}, limite=20)
     assert recortado.endswith("…")
     assert len(recortado) <= 20
+
+
+def test_etiqueta_descarga_sin_subtitulos():
+    assert ui.etiqueta_descarga_sin_subtitulos("video") == "Descargar solo el video"
+    assert ui.etiqueta_descarga_sin_subtitulos("audio") == "Descargar solo el audio"
+
+
+def test_motivo_subtitulos_no_disponibles():
+    motivo_429 = ui.motivo_subtitulos_no_disponibles(
+        "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests"
+    )
+    assert "429" in motivo_429
+    assert "FFmpeg" in ui.motivo_subtitulos_no_disponibles("ffmpeg not found")
+    generico = ui.motivo_subtitulos_no_disponibles("Unable to download video subtitles")
+    assert "subtítulos" in generico

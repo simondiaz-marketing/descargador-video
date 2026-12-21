@@ -629,3 +629,56 @@ def test_miniatura_no_aplica_a_audio(tmp_path):
     )
     assert "writethumbnail" not in opciones
     assert all(p["key"] != "EmbedThumbnail" for p in opciones.get("postprocessors", []))
+
+
+def test_es_error_subtitulos():
+    assert downloader._es_error_subtitulos(
+        "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests"
+    )
+    assert downloader._es_error_subtitulos("ERROR: Unable to download subtitles")
+    assert not downloader._es_error_subtitulos(
+        "ERROR: Unable to download webpage: HTTP Error 429: Too Many Requests"
+    )
+
+
+def _ydl_que_falla(mensaje):
+    class YDLFalso:
+        def __init__(self, opciones):
+            self.opciones = opciones
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=True):
+            raise downloader.DownloadError(mensaje)
+
+    return YDLFalso
+
+
+def test_descargar_subs_429_lanza_subtitulos_no_disponibles(monkeypatch, tmp_path):
+    mensaje = "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests"
+    monkeypatch.setattr(downloader, "ffmpeg_disponible", lambda: True)
+    monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", _ydl_que_falla(mensaje))
+    with pytest.raises(downloader.SubtitulosNoDisponibles):
+        descargar(URL, subtitulos=True, carpeta_salida=tmp_path)
+
+
+def test_descargar_sin_subtitulos_no_lanza_subtitulos_no_disponibles(monkeypatch, tmp_path):
+    mensaje = "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests"
+    monkeypatch.setattr(downloader, "ffmpeg_disponible", lambda: True)
+    monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", _ydl_que_falla(mensaje))
+    with pytest.raises(ErrorDescarga) as exc:
+        descargar(URL, subtitulos=False, carpeta_salida=tmp_path)
+    assert not isinstance(exc.value, downloader.SubtitulosNoDisponibles)
+
+
+def test_solo_subtitulos_conserva_error_normal(monkeypatch, tmp_path):
+    mensaje = "ERROR: Unable to download video subtitles for 'es': HTTP Error 429: Too Many Requests"
+    monkeypatch.setattr(downloader, "ffmpeg_disponible", lambda: True)
+    monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", _ydl_que_falla(mensaje))
+    with pytest.raises(ErrorDescarga) as exc:
+        descargar(URL, formato="subtitulos", carpeta_salida=tmp_path)
+    assert not isinstance(exc.value, downloader.SubtitulosNoDisponibles)

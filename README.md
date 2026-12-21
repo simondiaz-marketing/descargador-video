@@ -4,7 +4,7 @@ Aplicación de escritorio local (Python + Tkinter) para descargar video o audio
 desde YouTube y otros sitios compatibles con [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 No abre puertos ni servidores: todo se ejecuta en tu equipo.
 
-Versión actual: **0.2.0**.
+Versión actual: **0.2.1**.
 
 ## Instalación en Windows (instalador)
 
@@ -22,6 +22,18 @@ Versión actual: **0.2.0**.
 
 Requisitos del instalador: Windows de 64 bits. El ejecutable instalado no
 necesita tener Python ni FFmpeg instalados: ambos van incluidos.
+
+### Actualizar desde una versión anterior
+
+Para actualizar, descarga el instalador de la Release más reciente y ejecútalo
+encima de la instalación actual. **No hace falta desinstalar antes**: el
+instalador reconoce la aplicación por su identificador estable, reemplaza los
+archivos del programa y conserva tus ajustes en `%APPDATA%\DescargadorVideo`,
+tu historial y tus descargas. La versión nueva aparece en el título de la
+ventana y en **Configuración → Aplicaciones**.
+
+La aplicación no comprueba automáticamente si hay actualizaciones: para obtener
+una versión nueva hay que descargarla desde la sección **Releases**.
 
 ### Aviso de SmartScreen y antivirus
 
@@ -141,6 +153,10 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
   predeterminado) e **Ir a la carpeta del video** (abre el Explorador con el
   archivo seleccionado). No se abre ninguna ventana automáticamente: solo
   cuando pulsas el botón.
+- Los **subtítulos están desactivados por defecto** para reducir peticiones y
+  evitar límites de YouTube. Si los activas y fallan al descargarse o
+  convertirse (por ejemplo, error 429), la app muestra un aviso y permite
+  **descargar solo el video (o audio)** sin subtítulos o cancelar la descarga.
 - **Opciones avanzadas**:
   - **Incrustar subtítulos** en el video (cuando hay subtítulos disponibles).
   - **Incrustar portada (miniatura)** en el MP4/audio.

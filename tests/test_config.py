@@ -172,3 +172,10 @@ def test_plantilla_de_ejemplo_es_valida_y_completa():
     datos = json.loads(ruta.read_text(encoding="utf-8"))
     assert set(datos) == set(config.DEFAULT_SETTINGS)
     assert datos["download_dir"] == ""
+
+
+def test_subtitulos_desactivados_por_defecto():
+    assert config.DEFAULT_SETTINGS["subtitulos"] is False
+    plantilla = Path(__file__).resolve().parent.parent / "config.example.json"
+    datos = json.loads(plantilla.read_text(encoding="utf-8"))
+    assert datos["subtitulos"] is False

@@ -37,7 +37,7 @@ ERROR_LOG = USER_DATA_DIR / "errores.log"
 NAVEGADORES_COOKIES = ("chrome", "edge", "firefox")
 
 APP_NAME = "Descargador de video"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 
 CALIDADES = ("360", "720", "1080", "1440", "2160")
 
@@ -55,7 +55,7 @@ DEFAULT_SETTINGS = {
     "download_dir": str(DOWNLOAD_DIR),
     "mode": "video",  # "video" | "audio" | "subtitulos"
     "video_quality": "1080",
-    "subtitulos": True,
+    "subtitulos": False,
     "subtitulos_formato": "srt",
     "incrustar_subtitulos": False,
     "portada": False,
