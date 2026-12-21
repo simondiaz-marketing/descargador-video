@@ -32,8 +32,27 @@ archivos del programa y conserva tus ajustes en `%APPDATA%\DescargadorVideo`,
 tu historial y tus descargas. La versión nueva aparece en el título de la
 ventana y en **Configuración → Aplicaciones**.
 
-La aplicación no comprueba automáticamente si hay actualizaciones: para obtener
-una versión nueva hay que descargarla desde la sección **Releases**.
+La aplicación avisa cuando hay una versión nueva publicada en la sección
+**Releases** de GitHub:
+
+- **Comprobación automática:** al iniciar consulta la última Release como
+  mucho una vez cada 24 horas. Está activada por defecto y se puede desactivar
+  en el menú **⋮ → Avisar de versiones nuevas al iniciar** o poniendo
+  `"buscar_actualizaciones": false` en `config.json`.
+- **Comprobación manual:** **⋮ → Buscar actualizaciones…**.
+- Si hay una versión más reciente, la app muestra un aviso con las novedades y
+  ofrece **abrir la página de la Release** para descargar el instalador. No
+  descarga ni ejecuta nada por sí sola.
+- La consulta solo lee la API pública de GitHub
+  (`https://api.github.com/repos/simondiaz-marketing/descargador-video/releases/latest`)
+  y no envía datos personales. Si no hay conexión o GitHub no responde, la
+  comprobación automática falla en silencio y la app sigue funcionando.
+- La fecha de la última comprobación se guarda en
+  `%APPDATA%\DescargadorVideo\actualizaciones.json`.
+
+Al ejecutar el instalador de la Release nueva encima de la instalación actual
+se conservan tus ajustes, tu historial y tus descargas. Si la app está abierta,
+el instalador pide cerrarla antes de reemplazar los archivos.
 
 ### Aviso de SmartScreen y antivirus
 
@@ -77,14 +96,16 @@ aplicación crea las carpetas automáticamente si no existen:
 | Configuración | `%APPDATA%\DescargadorVideo\config.json` |
 | Historial | `%APPDATA%\DescargadorVideo\historial.json` |
 | Registro de errores | `%APPDATA%\DescargadorVideo\errores.log` (se rota a `errores.log.old` al superar 1 MB) |
+| Última comprobación de actualizaciones | `%APPDATA%\DescargadorVideo\actualizaciones.json` |
 | Descargas | `%USERPROFILE%\Downloads\DescargadorVideo` |
 
 - `%APPDATA%` es la carpeta Roaming del perfil del usuario y `%USERPROFILE%` es
   la carpeta personal del usuario.
 - La carpeta de descargas se puede cambiar desde la aplicación; la ruta elegida
   se guarda en `config.json`.
-- `config.json`, `historial.json`, `errores.log` y `downloads/` **no** se crean
-  en la carpeta de instalación ni junto al ejecutable.
+- `config.json`, `historial.json`, `errores.log`, `actualizaciones.json` y
+  `downloads/` **no** se crean en la carpeta de instalación ni junto al
+  ejecutable.
 - Si no existe `config.json`, la aplicación usa `config.example.json` como
   plantilla y luego aplica los valores por defecto. `config.example.json` no
   contiene rutas personales. El `config.json` real es local y está ignorado
@@ -112,6 +133,7 @@ python main.py
 
 ```text
 main.py                        Punto de entrada
+app/actualizaciones.py         Comprobación de nuevas Releases en GitHub
 app/config.py                  Rutas, ajustes por defecto y persistencia
 app/downloader.py              Lógica de descarga (yt-dlp y FFmpeg)
 app/historial.py               Historial persistente

@@ -59,6 +59,12 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
 
+; Actualizaciones: al ejecutar un instalador nuevo encima de una instalación
+; existente, Inno Setup usa Restart Manager para cerrar la app si está abierta
+; y la vuelve a abrir al terminar (si no se instaló en modo silencioso).
+CloseApplications=yes
+RestartApplications=yes
+
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 

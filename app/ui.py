@@ -14,11 +14,12 @@ import sys
 import threading
 import tkinter as tk
 import uuid
+import webbrowser
 from datetime import date, datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from app import config, historial, registro
+from app import actualizaciones, config, historial, registro
 from app.downloader import (
     DescargaCancelada,
     ErrorDescarga,
@@ -53,6 +54,7 @@ CANCELADA = "cancelada"
 INFO = "info"
 INFO_ERROR = "info_error"
 AVISO_SUBS = "aviso_subs"
+ACTUALIZACION = "actualizacion"
 
 
 def aplicar_estilo(raiz: tk.Tk) -> ttk.Style:
@@ -882,7 +884,10 @@ class Aplicacion(ttk.Frame):
         self._respuesta_subs = False
         self._sondeo_activo = True
         self._after_info: str | None = None
+        self._after_actualizaciones: str | None = None
         self._peticion_info = 0
+        self._comprobando_actualizacion = False
+        self._estado_previo_actualizacion = ""
 
         # Cola en memoria: cada elemento es {id, parametros, estado}.
         self.items_cola: list[dict] = []
@@ -920,6 +925,9 @@ class Aplicacion(ttk.Frame):
         self.recorte_inicio = tk.StringVar(value=ajustes["recorte_inicio"])
         self.recorte_fin = tk.StringVar(value=ajustes["recorte_fin"])
         self.cookies = tk.StringVar(value=ajustes["cookies"])
+        self.buscar_actualizaciones = tk.BooleanVar(
+            value=bool(ajustes.get("buscar_actualizaciones", True))
+        )
         self.carpeta = tk.StringVar(value=ajustes["download_dir"])
         self.info_video = tk.StringVar(value="")
         self.estado = tk.StringVar(value="Listo.")
@@ -951,6 +959,7 @@ class Aplicacion(ttk.Frame):
         raiz.bind("<Control-H>", self._atajo_historial)
         raiz.protocol("WM_DELETE_WINDOW", self._cerrar)
         self._programar_sondeo()
+        self._programar_actualizaciones()
 
     # ------------------------------------------------------------------
     # Construcción de la interfaz
@@ -1619,6 +1628,20 @@ class Aplicacion(ttk.Frame):
         menu.add_cascade(label="Historial", menu=submenu_hist)
         menu.add_separator()
         menu.add_command(
+            label=f"Versión instalada: {config.APP_VERSION}",
+            state="disabled",
+        )
+        menu.add_command(
+            label="Buscar actualizaciones…",
+            command=lambda: self.comprobar_actualizaciones(manual=True),
+        )
+        menu.add_checkbutton(
+            label="Avisar de versiones nuevas al iniciar",
+            variable=self.buscar_actualizaciones,
+            command=self._guardar_ajustes,
+        )
+        menu.add_separator()
+        menu.add_command(
             label="Abrir carpeta de descargas",
             command=self._abrir_carpeta_descargas,
         )
@@ -1629,6 +1652,83 @@ class Aplicacion(ttk.Frame):
             menu.tk_popup(max(0, x), y)
         finally:
             menu.grab_release()
+
+    def _programar_actualizaciones(self) -> None:
+        """Comprueba si hay Release nueva al iniciar (como mucho una vez al día)."""
+        if not self.buscar_actualizaciones.get():
+            return
+        if not actualizaciones.debe_comprobar_automaticamente():
+            return
+        self._after_actualizaciones = self.raiz.after(
+            1500, self._comprobar_actualizaciones_al_iniciar
+        )
+
+    def _comprobar_actualizaciones_al_iniciar(self) -> None:
+        self._after_actualizaciones = None
+        if self.buscar_actualizaciones.get():
+            self.comprobar_actualizaciones(manual=False)
+
+    def comprobar_actualizaciones(self, manual: bool = True) -> None:
+        """Lanza la comprobación en segundo plano; el hilo nunca toca widgets."""
+        if self._comprobando_actualizacion:
+            if manual:
+                messagebox.showinfo(
+                    "Actualizaciones",
+                    "Ya se está comprobando si hay una versión nueva.",
+                    parent=self.raiz,
+                )
+            return
+        self._comprobando_actualizacion = True
+        if manual:
+            self._estado_previo_actualizacion = self.estado.get()
+            self._mostrar_estado("Buscando actualizaciones…")
+        threading.Thread(
+            target=self._trabajar_actualizacion, args=(manual,), daemon=True
+        ).start()
+
+    def _trabajar_actualizacion(self, manual: bool) -> None:
+        resultado = actualizaciones.comprobar(version_actual=config.APP_VERSION)
+        if resultado.estado != "error":
+            actualizaciones.registrar_comprobacion()
+        self.cola.put((ACTUALIZACION, (manual, resultado)))
+
+    def _aplicar_resultado_actualizacion(self, manual: bool, resultado) -> None:
+        self._comprobando_actualizacion = False
+        if manual and self.estado.get() == "Buscando actualizaciones…":
+            self._mostrar_estado(self._estado_previo_actualizacion or "Listo.")
+        if resultado.estado == "disponible" and resultado.actualizacion is not None:
+            abrir = messagebox.askyesno(
+                "Nueva versión disponible",
+                actualizaciones.mensaje_actualizacion(resultado),
+                parent=self.raiz,
+            )
+            if abrir:
+                self._abrir_pagina_release(resultado.actualizacion.url_release)
+        elif manual and resultado.estado == "actualizada":
+            messagebox.showinfo(
+                "Actualizaciones",
+                f"Tienes la última versión ({resultado.version_actual}).",
+                parent=self.raiz,
+            )
+        elif manual:
+            messagebox.showwarning(
+                "Actualizaciones",
+                "No se pudo comprobar si hay una versión nueva.\n\n"
+                f"{resultado.detalle}",
+                parent=self.raiz,
+            )
+
+    def _abrir_pagina_release(self, url: str) -> None:
+        if not isinstance(url, str) or not url.startswith("https://"):
+            return
+        try:
+            webbrowser.open(url, new=2)
+        except Exception as exc:
+            messagebox.showerror(
+                "No se pudo abrir",
+                f"No se pudo abrir la página de la Release:\n{exc}",
+                parent=self.raiz,
+            )
 
     def _abrir_carpeta_descargas(self) -> None:
         carpeta = Path(self.carpeta.get().strip() or config.DOWNLOAD_DIR)
@@ -2127,6 +2227,9 @@ class Aplicacion(ttk.Frame):
                     if self._respuesta_subs:
                         self._mostrar_estado("Descargando sin subtítulos…")
                     self._evento_subs.set()
+                elif tipo == ACTUALIZACION:
+                    manual, resultado = dato  # type: ignore[misc]
+                    self._aplicar_resultado_actualizacion(bool(manual), resultado)
                 elif tipo in (ERROR, CANCELADA, FIN):
                     item_id, valor = dato  # type: ignore[misc]
                     self._resolver_item(tipo, item_id, valor)
@@ -2296,6 +2399,7 @@ class Aplicacion(ttk.Frame):
                 "cookies": self.cookies.get(),
                 "audio_format": self.formato_audio.get(),
                 "audio_bitrate": self.bitrate_audio.get(),
+                "buscar_actualizaciones": bool(self.buscar_actualizaciones.get()),
             }
         )
         # Si no se puede escribir (disco lleno, permisos…), la app sigue
@@ -2325,6 +2429,11 @@ class Aplicacion(ttk.Frame):
         if self._after_info is not None:
             try:
                 self.raiz.after_cancel(self._after_info)
+            except tk.TclError:
+                pass
+        if self._after_actualizaciones is not None:
+            try:
+                self.raiz.after_cancel(self._after_actualizaciones)
             except tk.TclError:
                 pass
         self.raiz.destroy()

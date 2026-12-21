@@ -15,5 +15,6 @@
   "recorte_fin": "",
   "cookies": "ninguno",
   "audio_format": "mp3",
-  "audio_bitrate": "192"
+  "audio_bitrate": "192",
+  "buscar_actualizaciones": true
 }

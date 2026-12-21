@@ -370,3 +370,30 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
 - Compilación local de prueba (sin publicar en ese momento): PyInstaller código 0; Inno Setup 6.7.4 código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.676.657 bytes**, SHA-256 `74c1ede7dd0d132d66502b4be2174c867ca60b6c3412ce26b0bc6b9a3b38bf99`.
 - Prueba aislada del instalador: instalación silenciosa código 0; plantilla con `"subtitulos": false`; `bin/ffmpeg.exe` presente; ventana `Descargador de video 0.2.1`; desinstalación código 0; carpeta temporal eliminada; datos reales intactos.
 - Publicación: commit en `main`, push a `origin` y Release `v0.2.1` con el instalador adjunto y las instrucciones de actualización.
+
+## Rama de prueba — Comprobación de actualizaciones
+
+- **Fecha:** 2026-12-21.
+- **Rama:** `prueba/actualizaciones` (creada desde `main`; sin push ni merge).
+- **Objetivo:** que quienes ya descargaron e instalaron la app reciban un aviso cuando se publique una versión nueva, sin dejar de funcionar si no hay Internet.
+
+### Implementación
+
+- `app/actualizaciones.py`:
+  - Consulta `https://api.github.com/repos/simondiaz-marketing/descargador-video/releases/latest` por HTTPS (solo salida, sin sockets de escucha).
+  - Compara versiones numéricas (`v0.3.0 > 0.2.1`) y extrae la página de la Release, las notas y el enlace del asset `DescargadorVideo-Setup.exe` si existe.
+  - Devuelve un resultado controlado (`disponible`, `actualizada` o `error`) ante falta de red, límite de peticiones, HTTP 404 u otros errores.
+  - Guarda la última comprobación en `%APPDATA%\DescargadorVideo\actualizaciones.json` para no consultar más de una vez cada 24 horas.
+- `app/config.py` y `config.example.json`: nuevo ajuste booleano `buscar_actualizaciones`, activado por defecto.
+- `app/ui.py`:
+  - Comprobación automática al iniciar (tras 1,5 s y como máximo una vez al día) en un hilo aparte; el resultado llega por la cola existente.
+  - Menú **⋮**: versión instalada, **Buscar actualizaciones…** y casilla **Avisar de versiones nuevas al iniciar**.
+  - Si hay versión nueva muestra las novedades y, solo si el usuario acepta, abre la página de la Release en el navegador. No descarga ni ejecuta el instalador automáticamente.
+- `installer/DescargadorVideo.iss`: `CloseApplications=yes` y `RestartApplications=yes` para cerrar la app abierta durante una actualización y reabrirla al terminar.
+- `README.md`: sección de actualización, privacidad de la consulta y ubicación de `actualizaciones.json`.
+- `tests/test_actualizaciones.py`: comparación de versiones, lectura de la Release, errores sin red/HTTP/JSON, límite de 24 horas, ajuste de configuración y diálogo de la interfaz con dobles de prueba.
+
+### Verificación
+
+- `python -m pytest -q -p no:cacheprovider`: **159 pruebas superadas** (sin red real).
+- Sin compilar ni publicar en esta rama. Antes de llevarlo a `main`: subir `APP_VERSION` (y `MyAppVersion`), reconstruir `dist/` y el instalador, publicar la Release con `DescargadorVideo-Setup.exe` y su SHA-256, y documentar si se quiere además actualización desatendida del instalador.

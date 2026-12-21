@@ -69,6 +69,8 @@ DEFAULT_SETTINGS = {
     "cookies": "ninguno",  # "ninguno" | "chrome" | "edge" | "firefox"
     "audio_format": "mp3",
     "audio_bitrate": "192",
+    # Comprobación silenciosa de nuevas Releases al iniciar (como mucho 1/día).
+    "buscar_actualizaciones": True,
 }
 
 
@@ -125,6 +127,7 @@ def _aplicar_ajustes(ajustes: dict, guardado: dict) -> dict:
         "abrir_al_terminar",
         "playlist",
         "recortar",
+        "buscar_actualizaciones",
     ):
         if isinstance(guardado.get(clave), bool):
             ajustes[clave] = guardado[clave]
