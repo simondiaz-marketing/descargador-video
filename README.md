@@ -132,6 +132,8 @@ downloads/                     Solo marcador; las descargas reales van a la carp
 
 ## Interfaz
 
+![Interfaz de Descargador de video](interfaz.png)
+
 Tema oscuro (`ttk` con tema `clam`): fondo `#111317`, acentos morados
 `#7d5fff`, barra y estado completado en verde. Recursos en `assets/`:
 `icon.ico`, `icon.png`, `check_on.png`, `check_off.png`. Todos los controles
