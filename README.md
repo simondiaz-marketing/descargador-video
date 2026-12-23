@@ -4,7 +4,7 @@ Aplicación de escritorio local (Python + Tkinter) para descargar video o audio
 desde YouTube y otros sitios compatibles con [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 No abre puertos ni servidores: todo se ejecuta en tu equipo.
 
-Versión actual: **0.2.1**.
+Versión actual: **0.3.0**.
 
 ## Instalación en Windows (instalador)
 
@@ -162,7 +162,13 @@ Además del formulario (URL con botón **Pegar**, vista previa con título, cana
 duración y subtítulos disponibles, píldoras de formato, calidad, audio y
 subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
 
-- **Descargar** inicia una descarga directa; **Cancelar** la detiene.
+- **Descargar** inicia una descarga directa; **Cancelar** la detiene, incluso
+  durante el posprocesado con FFmpeg (unión de video y audio, conversión a
+  audio, metadatos…), que se corta y elimina el archivo temporal a medias.
+- Durante el posprocesado la barra muestra el avance real de FFmpeg
+  (porcentaje, tiempo procesado, velocidad y tiempo restante), calculado sobre
+  la duración del video o del tramo recortado.
+
 - **Añadir a la cola** encola la URL para descargarla después; la pestaña
   **Cola** permite quitar, reintentar o vaciar los elementos y se procesan en
   serie, uno detrás de otro.
@@ -190,6 +196,12 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
     miembros o con restricción de edad. La app reutiliza la sesión ya iniciada
     en Chrome, Edge o Firefox (no pide contraseñas ni guarda tus cookies).
     Déjalo en «ninguno» para videos públicos; si falla, cierra ese navegador.
+- Antes de descargar se estima el tamaño del archivo (video, audio o recorte)
+  a partir de los formatos del sitio y se compara con el espacio libre; si no
+  alcanza para el archivo más el espacio temporal que necesita FFmpeg, se pide
+  confirmación. Si el disco se llena durante la descarga o justo antes de unir
+  video y audio, la descarga se detiene con un error claro en lugar de fallar a
+  medias.
 - Si queda poco espacio libre (< 200 MB) se pide confirmación antes de bajar.
 - Los errores se guardan con traza en `errores.log` (se rota a
   `errores.log.old` al superar 1 MB).

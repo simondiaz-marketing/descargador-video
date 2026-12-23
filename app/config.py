@@ -37,7 +37,7 @@ ERROR_LOG = USER_DATA_DIR / "errores.log"
 NAVEGADORES_COOKIES = ("chrome", "edge", "firefox")
 
 APP_NAME = "Descargador de video"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 
 CALIDADES = ("360", "720", "1080", "1440", "2160")
 

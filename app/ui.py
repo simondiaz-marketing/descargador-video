@@ -26,6 +26,7 @@ from app.downloader import (
     SubtitulosNoDisponibles,
     _segundos,
     descargar,
+    estimar_tamano_descarga,
     obtener_info,
     url_valida,
 )
@@ -331,6 +332,30 @@ def _segundos_o_nada(texto: str) -> int | None:
         return _segundos(texto)
     except (ValueError, AttributeError):
         return None
+
+
+ETIQUETAS_POSTPROCESADOR = {
+    "Merger": "Uniendo video y audio con FFmpeg",
+    "ExtractAudio": "Convirtiendo el audio con FFmpeg",
+    "VideoConvertor": "Convirtiendo el video con FFmpeg",
+    "Remuxer": "Reempaquetando el video",
+    "Metadata": "Añadiendo metadatos",
+    "EmbedThumbnail": "Incrustando la portada",
+    "ThumbnailsConvertor": "Convirtiendo la miniatura",
+    "EmbedSubtitle": "Incrustando los subtítulos",
+    "SubtitlesConvertor": "Convirtiendo los subtítulos",
+    "FixupM4a": "Ajustando el audio",
+    "FixupM3u8": "Ajustando el video",
+    "FixupStretched": "Ajustando la proporción del video",
+    "FixupTimestamp": "Ajustando las marcas de tiempo",
+    "FixupDuration": "Ajustando la duración",
+    "MoveFilesAfterDownload": "Moviendo los archivos descargados",
+}
+
+
+def etiqueta_postprocesador(nombre: str) -> str:
+    """Texto en español para el posprocesador de yt-dlp en curso."""
+    return ETIQUETAS_POSTPROCESADOR.get(nombre, "Procesando archivo con FFmpeg")
 
 
 def _mmss(segundos: float) -> str:
@@ -934,6 +959,7 @@ class Aplicacion(ttk.Frame):
         self._avanzado_visible = False
         self._cola_visible = False
         self._info_actual: dict = {}
+        self._info_url: str = ""
         self._parametros_actuales: dict = {}
         self._anim_boton: str | None = None
         self._color_boton = MORADO
@@ -1919,6 +1945,7 @@ class Aplicacion(ttk.Frame):
         if peticion != self._peticion_info:
             return  # respuesta de una URL anterior
         self._info_actual = datos
+        self._info_url = self.url.get().strip()
         partes = [datos.get("titulo") or ""]
         if datos.get("canal"):
             partes.append(datos["canal"])
@@ -1963,6 +1990,7 @@ class Aplicacion(ttk.Frame):
 
         self.info_video.set("")
         self._info_actual = {}
+        self._info_url = ""
         self._parametros_actuales = {}
         self.ultima_descarga = None
         self.linea_tiempo.limpiar()
@@ -2060,18 +2088,44 @@ class Aplicacion(ttk.Frame):
                 return None
             recorte = (inicio, fin)
 
+        necesario = None
+        if self._info_url == url and self._info_actual and not self.playlist.get():
+            necesario = estimar_tamano_descarga(
+                self._info_actual,
+                formato=self.formato.get(),
+                calidad=self.calidad.get(),
+                formato_audio=self.formato_audio.get(),
+                bitrate_audio=self.bitrate_audio.get(),
+                recorte=recorte,
+            )
+            if necesario:
+                # Durante la unión/conversión con FFmpeg conviven el archivo
+                # original y el resultado: se necesita espacio para ambos.
+                necesario = int(necesario * 2)
+
         try:
             libre = shutil.disk_usage(carpeta).free
         except OSError:
             libre = None
-        if libre is not None and libre < ESPACIO_MINIMO:
-            seguir = messagebox.askyesno(
-                "Poco espacio en disco",
-                f"Quedan menos de 200 MB libres en:\n{carpeta}\n\n¿Continuar de todos modos?",
-                parent=self.raiz,
-            )
-            if not seguir:
-                return None
+        if libre is not None:
+            if necesario and libre < necesario + ESPACIO_MINIMO:
+                seguir = messagebox.askyesno(
+                    "Poco espacio en disco",
+                    f"El archivo puede necesitar hasta ~{_bytes(necesario)} "
+                    f"(incluye espacio temporal para FFmpeg) y quedan "
+                    f"{_bytes(libre)} libres en:\n{carpeta}\n\n¿Continuar de todos modos?",
+                    parent=self.raiz,
+                )
+                if not seguir:
+                    return None
+            elif not necesario and libre < ESPACIO_MINIMO:
+                seguir = messagebox.askyesno(
+                    "Poco espacio en disco",
+                    f"Quedan menos de 200 MB libres en:\n{carpeta}\n\n¿Continuar de todos modos?",
+                    parent=self.raiz,
+                )
+                if not seguir:
+                    return None
 
         return {
             "url": url,
@@ -2295,10 +2349,43 @@ class Aplicacion(ttk.Frame):
                 texto = f"{_bytes(hecho)} descargados"
             self._mostrar_estado(f"Descargando… {texto}")
         elif estado == "finished":
-            self.barra["value"] = 100
-            self._mostrar_estado("Procesando archivo…")
+            # Se dispara por cada pista (video y audio); el posprocesado
+            # avisará cuando FFmpeg empiece de verdad.
+            self._mostrar_estado("Descarga completa; preparando el archivo…")
+        elif estado == "postprocessing":
+            self._aplicar_postprocesado(datos)
         elif estado == "error":
             self._mostrar_estado("Error en la descarga.", "error")
+
+    def _aplicar_postprocesado(self, datos: dict) -> None:
+        etiqueta = etiqueta_postprocesador(str(datos.get("postprocessor") or ""))
+        fase = datos.get("fase")
+        if fase == "inicio":
+            self.barra["value"] = 0
+            self._mostrar_estado(f"{etiqueta}…")
+        elif fase == "progreso":
+            partes: list[str] = []
+            porcentaje = datos.get("percent")
+            if porcentaje is not None:
+                porcentaje = max(0.0, min(100.0, float(porcentaje)))
+                self.barra["value"] = porcentaje
+                partes.append(f"{porcentaje:.1f}%")
+            salida = datos.get("out_time")
+            duracion = datos.get("duracion")
+            if salida is not None and duracion:
+                partes.append(f"{_mmss(salida)} / {_mmss(duracion)}")
+            velocidad = datos.get("speed")
+            if velocidad:
+                partes.append(f"{velocidad:.1f}x")
+            if datos.get("eta"):
+                partes.append(f"faltan {_mmss(datos['eta'])}")
+            detalle = " · ".join(partes)
+            self._mostrar_estado(
+                f"{etiqueta}… {detalle}" if detalle else f"{etiqueta}…"
+            )
+        elif fase == "fin":
+            self.barra["value"] = 100
+            self._mostrar_estado("Preparando el archivo final…")
 
     def _avisar_fin(self) -> None:
         """Aviso discreto si la ventana está minimizada o en segundo plano."""

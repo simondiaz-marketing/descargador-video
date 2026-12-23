@@ -398,3 +398,27 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
 
 - `python -m pytest -q -p no:cacheprovider`: **159 pruebas superadas** (sin red real).
 - Sin compilar ni publicar en esta rama. Antes de llevarlo a `main`: subir `APP_VERSION` (y `MyAppVersion`), reconstruir `dist/` y el instalador, publicar la Release con `DescargadorVideo-Setup.exe` y su SHA-256, y documentar si se quiere además actualización desatendida del instalador.
+
+## Versión 0.3.0 — Videos largos: progreso/cancelación de FFmpeg y espacio en disco
+
+- **Fecha:** 2026-12-23.
+- **Rama:** `prueba/actualizaciones` (cambios locales; sin push ni Release todavía).
+- `app/downloader.py`:
+  - Instrumentación del `Popen` de los posprocesadores de yt-dlp para añadir `-progress pipe:1 -nostats` a FFmpeg y leer el avance real (porcentaje, tiempo procesado, velocidad y ETA). Si yt-dlp cambia su estructura interna, se continúa sin instrumentación.
+  - Cancelación durante el posprocesado: si el evento de cancelación se activa, se mata FFmpeg, se elimina la salida parcial y se lanza `DescargaCancelada`.
+  - Nuevos estados `status="postprocessing"` con `fase` `inicio`/`progreso`/`fin` enviados por `al_progreso`.
+  - `EspacioInsuficiente` (subclase de `ErrorDescarga`): vigilancia del disco durante la descarga (máx. una consulta por segundo) y comprobación antes de unir video y audio con FFmpeg.
+  - Estimación de tamaño: `estimar_tamanos` (por calidad de video y audio desde los formatos de yt-dlp) y `estimar_tamano_descarga` (video, audio MP3/M4A/OPUS/WAV y recorte). `obtener_info` devuelve la clave `tamanos`.
+- `app/ui.py`:
+  - La barra y el estado muestran el posprocesado de FFmpeg en español (`etiqueta_postprocesador`) con porcentaje, tiempo, velocidad y tiempo restante.
+  - El evento `finished` de cada pista ya no pone la barra al 100 % antes de tiempo.
+  - Antes de descargar se compara el tamaño estimado (×2 por el espacio temporal de FFmpeg) con el espacio libre y se pide confirmación si no alcanza; se mantiene el aviso de < 200 MB cuando no hay estimación.
+- `README.md`: documentados el progreso/cancelación del posprocesado y la comprobación de espacio; versión actual `0.3.0`.
+- Versión `0.3.0` en `app/config.py`, `app/__init__.py`, `installer/DescargadorVideo.iss` y `README.md`.
+- Pruebas: `tests/test_posprocesado.py` (nuevo) y ajuste de `tests/test_downloader.py` para la clave `tamanos`.
+- `python -m pytest -q -p no:cacheprovider`: **180 pruebas superadas** (sin red real).
+- Verificación con FFmpeg real: unión con `FFmpegMergerPP` de yt-dlp con eventos `inicio → progreso → fin`; cancelación a mitad mata el proceso y borra la salida parcial.
+- PyInstaller (`pyinstaller --noconfirm --clean DescargadorVideo.spec`): código 0; `dist/DescargadorVideo/DescargadorVideo.exe` de **11.126.872 bytes**, SHA-256 `ea7f3f1b37950e0c5ac83d6e38717053d5a74e827c4ff85900c13a71bbcfe082`; incluye `bin/ffmpeg.exe`, `bin/ffprobe.exe`, `licenses/`, `LICENSE` y `THIRD_PARTY_NOTICES.md`.
+- Inno Setup 6: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.704.421 bytes**, versión `0.3.0.0`, SHA-256 `b34ddfab9add8e8fa214cd934cbb2293bddc974b4773bc713d49f5273be9afbb`.
+- Prueba aislada del instalador: instalación silenciosa código 0 en carpeta temporal; ventana `Descargador de video 0.3.0` con `APPDATA`, `USERPROFILE` y `LOCALAPPDATA` redirigidos; desinstalación silenciosa código 0; carpeta temporal eliminada; datos reales intactos.
+- **Pendiente:** publicar la Release en GitHub con el instalador y su SHA-256 cuando el usuario lo indique.

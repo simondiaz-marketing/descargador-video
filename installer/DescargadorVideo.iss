@@ -10,7 +10,7 @@
 ; Datos de la aplicación (edítalos aquí si cambian)
 ; ---------------------------------------------------------------------------
 #define MyAppName "Descargador de video"
-#define MyAppVersion "0.2.1"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "Descargador de video"
 #define MyAppExeName "DescargadorVideo.exe"
 
