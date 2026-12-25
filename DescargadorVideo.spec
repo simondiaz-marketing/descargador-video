@@ -9,6 +9,11 @@ hiddenimports = []
 tmp_ret = collect_all('yt_dlp')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
+# Transcripción local (faster-whisper + CTranslate2 + decodificador av).
+for _paquete in ('faster_whisper', 'ctranslate2', 'av', 'tokenizers', 'huggingface_hub'):
+    tmp_ret = collect_all(_paquete)
+    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+
 
 a = Analysis(
     ['main.py'],
@@ -61,7 +66,7 @@ _bin_destino = _destino / 'bin'
 _bin_destino.mkdir(parents=True, exist_ok=True)
 for _nombre in ('ffmpeg.exe', 'ffprobe.exe'):
     shutil.copy2(_proyecto / 'bin' / _nombre, _bin_destino / _nombre)
-for _nombre in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+for _nombre in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'TERMS_OF_USE.txt'):
     shutil.copy2(_proyecto / _nombre, _destino / _nombre)
 _licencias = _destino / 'licenses'
 _licencias.mkdir(parents=True, exist_ok=True)

@@ -911,6 +911,10 @@ class Aplicacion(ttk.Frame):
         self.bitrate_audio = tk.StringVar(value=ajustes["audio_bitrate"])
         self.subtitulos = tk.BooleanVar(value=ajustes["subtitulos"])
         self.subtitulos_formato = tk.StringVar(value=ajustes["subtitulos_formato"])
+        self.transcribir_sin_subtitulos = tk.BooleanVar(
+            value=ajustes["transcribir_sin_subtitulos"]
+        )
+        self.modelo_transcripcion = tk.StringVar(value=ajustes["modelo_transcripcion"])
         self.incrustar_subtitulos = tk.BooleanVar(value=ajustes["incrustar_subtitulos"])
         self.portada = tk.BooleanVar(value=ajustes["portada"])
         self.guardar_miniatura = tk.BooleanVar(value=ajustes["guardar_miniatura"])
@@ -936,6 +940,7 @@ class Aplicacion(ttk.Frame):
         self._construir()
         for casilla, variable in (
             (self.casilla_subtitulos, self.subtitulos),
+            (self.casilla_transcribir, self.transcribir_sin_subtitulos),
             (self.casilla_incrustar, self.incrustar_subtitulos),
             (self.casilla_portada, self.portada),
             (self.casilla_guardar_miniatura, self.guardar_miniatura),
@@ -1233,8 +1238,45 @@ class Aplicacion(ttk.Frame):
         self.linea_tiempo = LineaTiempo(marco_recorte, self.recorte_inicio, self.recorte_fin)
         self.linea_tiempo.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
 
+        marco_transcribir = ttk.Frame(self.marco_avanzado)
+        marco_transcribir.grid(row=6, column=0, sticky="ew", pady=4)
+        self.casilla_transcribir = ttk.Checkbutton(
+            marco_transcribir,
+            text="Transcribir el audio con Whisper si no hay subtítulos",
+            variable=self.transcribir_sin_subtitulos,
+            image=self._check_off,
+            compound="left",
+            style="Casilla.TCheckbutton",
+            command=lambda: (
+                self._actualizar_icono_casilla(
+                    self.casilla_transcribir, self.transcribir_sin_subtitulos
+                ),
+                self._actualizar_calidad(),
+            ),
+        )
+        self.casilla_transcribir.grid(row=0, column=0, sticky="w")
+        self.combo_modelo_transcripcion = ttk.Combobox(
+            marco_transcribir,
+            textvariable=self.modelo_transcripcion,
+            values=config.MODELOS_TRANSCRIPCION,
+            state="readonly",
+            width=8,
+        )
+        self.combo_modelo_transcripcion.grid(row=0, column=1, padx=(8, 0))
+        ttk.Label(marco_transcribir, text="modelo").grid(row=0, column=2, padx=(6, 0))
+        ttk.Label(
+            marco_transcribir,
+            text=(
+                "Se usa cuando la plataforma no trae subtítulos (TikTok, Instagram, X…). "
+                "El modelo se descarga la primera vez y la transcripción corre en tu PC."
+            ),
+            style="Info.TLabel",
+            wraplength=540,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
         marco_cookies = ttk.Frame(self.marco_avanzado)
-        marco_cookies.grid(row=6, column=0, sticky="ew", pady=4)
+        marco_cookies.grid(row=7, column=0, sticky="ew", pady=4)
         ttk.Label(marco_cookies, text="Cookies del navegador:").grid(
             row=0, column=0, sticky="w"
         )
@@ -1486,6 +1528,12 @@ class Aplicacion(ttk.Frame):
             (self.combo_audio_bitrate, modo == "audio", True),
             (self.combo_subtitulos_formato, hay_subtitulos, True),
             (self.casilla_subtitulos, True, False),
+            (self.casilla_transcribir, hay_subtitulos, False),
+            (
+                self.combo_modelo_transcripcion,
+                hay_subtitulos and self.transcribir_sin_subtitulos.get(),
+                True,
+            ),
             (self.casilla_incrustar, modo == "video" and hay_subtitulos, False),
             (self.casilla_portada, modo == "video", False),
             (self.casilla_guardar_miniatura, modo == "video", False),
@@ -1829,7 +1877,13 @@ class Aplicacion(ttk.Frame):
         if datos.get("duracion"):
             partes.append(_duracion_larga(datos["duracion"]))
         linea = " · ".join(p for p in partes if p)
-        resumen = resumen_subtitulos(datos)
+        resumen = resumen_subtitulos(
+            datos,
+            transcribir=bool(
+                self.transcribir_sin_subtitulos.get()
+                and (self.subtitulos.get() or self.formato.get() == "subtitulos")
+            ),
+        )
         self.info_video.set(f"{linea}\n{resumen}" if linea else resumen)
         self.linea_tiempo.establecer_duracion(datos.get("duracion"))
 
@@ -1854,6 +1908,8 @@ class Aplicacion(ttk.Frame):
         self.bitrate_audio.set(ajustes["audio_bitrate"])
         self.subtitulos.set(ajustes["subtitulos"])
         self.subtitulos_formato.set(ajustes["subtitulos_formato"])
+        self.transcribir_sin_subtitulos.set(ajustes["transcribir_sin_subtitulos"])
+        self.modelo_transcripcion.set(ajustes["modelo_transcripcion"])
         self.incrustar_subtitulos.set(ajustes["incrustar_subtitulos"])
         self.portada.set(ajustes["portada"])
         self.guardar_miniatura.set(ajustes["guardar_miniatura"])
@@ -1889,6 +1945,7 @@ class Aplicacion(ttk.Frame):
 
         for casilla, variable in (
             (self.casilla_subtitulos, self.subtitulos),
+            (self.casilla_transcribir, self.transcribir_sin_subtitulos),
             (self.casilla_incrustar, self.incrustar_subtitulos),
             (self.casilla_portada, self.portada),
             (self.casilla_guardar_miniatura, self.guardar_miniatura),
@@ -1983,6 +2040,8 @@ class Aplicacion(ttk.Frame):
             "calidad": self.calidad.get(),
             "subtitulos": bool(self.subtitulos.get()),
             "subtitulos_formato": self.subtitulos_formato.get(),
+            "transcribir_sin_subtitulos": bool(self.transcribir_sin_subtitulos.get()),
+            "modelo_transcripcion": self.modelo_transcripcion.get(),
             "carpeta_salida": carpeta,
             "formato_audio": self.formato_audio.get(),
             "bitrate_audio": self.bitrate_audio.get(),
@@ -2198,6 +2257,13 @@ class Aplicacion(ttk.Frame):
         elif estado == "finished":
             self.barra["value"] = 100
             self._mostrar_estado("Procesando archivo…")
+        elif estado == "transcribiendo":
+            porcentaje = datos.get("porcentaje")
+            if porcentaje is not None:
+                self.barra["value"] = porcentaje
+                self._mostrar_estado(f"Transcribiendo audio… {porcentaje:.0f}%")
+            else:
+                self._mostrar_estado("Transcribiendo audio…")
         elif estado == "error":
             self._mostrar_estado("Error en la descarga.", "error")
 
@@ -2249,10 +2315,12 @@ class Aplicacion(ttk.Frame):
                 self.combo_audio_formato,
                 self.combo_audio_bitrate,
                 self.combo_subtitulos_formato,
+                self.combo_modelo_transcripcion,
                 self.combo_cookies,
                 self.entrada_recorte_inicio,
                 self.entrada_recorte_fin,
                 self.casilla_subtitulos,
+                self.casilla_transcribir,
                 self.casilla_incrustar,
                 self.casilla_portada,
                 self.casilla_guardar_miniatura,
@@ -2285,6 +2353,8 @@ class Aplicacion(ttk.Frame):
                 "video_quality": self.calidad.get(),
                 "subtitulos": bool(self.subtitulos.get()),
                 "subtitulos_formato": self.subtitulos_formato.get(),
+                "transcribir_sin_subtitulos": bool(self.transcribir_sin_subtitulos.get()),
+                "modelo_transcripcion": self.modelo_transcripcion.get(),
                 "incrustar_subtitulos": bool(self.incrustar_subtitulos.get()),
                 "portada": bool(self.portada.get()),
                 "guardar_miniatura": bool(self.guardar_miniatura.get()),
@@ -2296,6 +2366,8 @@ class Aplicacion(ttk.Frame):
                 "cookies": self.cookies.get(),
                 "audio_format": self.formato_audio.get(),
                 "audio_bitrate": self.bitrate_audio.get(),
+                # La ventana principal solo se abre tras aceptar las condiciones.
+                "terminos_aceptados": True,
             }
         )
         # Si no se puede escribir (disco lleno, permisos…), la app sigue
@@ -2477,7 +2549,7 @@ def _idiomas_disponibles(codigos: list[str]) -> list[str]:
     return presentes
 
 
-def resumen_subtitulos(datos: dict) -> str:
+def resumen_subtitulos(datos: dict, transcribir: bool = False) -> str:
     """Texto breve sobre subtítulos/transcripción disponible en la vista previa."""
     manuales = _idiomas_disponibles(datos.get("subtitulos") or [])
     automaticos = _idiomas_disponibles(datos.get("automaticos") or [])
@@ -2493,6 +2565,8 @@ def resumen_subtitulos(datos: dict) -> str:
             "Sin subtítulos manuales · "
             f"transcripción automática: {', '.join(automaticos)}"
         )
+    if transcribir:
+        return "Sin subtítulos en es/en · se transcribirá el audio con Whisper"
     return "Sin subtítulos ni transcripción en es/en"
 
 
@@ -2593,8 +2667,134 @@ def _duracion_larga(segundos: float) -> str:
     return f"{minutos}:{segs:02d}"
 
 
+def _texto_terminos() -> str:
+    """Lee las condiciones de uso empaquetadas junto al ejecutable."""
+    for nombre in ("TERMS_OF_USE.txt", "TERMS_OF_USE.md"):
+        try:
+            return (config.BASE_DIR / nombre).read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return (
+        "No se encontró el archivo de condiciones de uso.\n\n"
+        "El uso de esta aplicación implica que aceptas que eres el único "
+        "responsable del contenido que descargues y de cumplir los derechos "
+        "de autor, los términos de servicio de cada plataforma y la ley de "
+        "tu país. La aplicación se proporciona «tal cual», sin garantías, y "
+        "el titular no responde de los daños derivados de su uso."
+    )
+
+
+def aceptar_terminos(raiz: tk.Tk) -> bool:
+    """Muestra las condiciones de uso en el primer arranque.
+
+    Devuelve True solo si el usuario pulsa «Acepto las condiciones». Cerrar
+    la ventana o pulsar «No acepto» equivale a rechazarlas.
+    """
+    dialogo = tk.Toplevel(raiz)
+    dialogo.withdraw()
+    dialogo.title("Condiciones de uso")
+    dialogo.configure(bg=FONDO)
+    dialogo.transient(raiz)
+    dialogo.resizable(False, False)
+
+    marco = ttk.Frame(dialogo, padding=(20, 16))
+    marco.pack(fill="both", expand=True)
+    ttk.Label(
+        marco,
+        text="Condiciones de uso y descargo de responsabilidad",
+        style="Seccion.TLabel",
+        font=("Segoe UI", 12, "bold"),
+    ).pack(anchor="w")
+    ttk.Label(
+        marco,
+        text=(
+            "Para usar la aplicación debes leer y aceptar las condiciones. "
+            "Eres el único responsable del contenido que descargues."
+        ),
+        justify="left",
+        wraplength=600,
+        padding=(0, 8, 0, 8),
+    ).pack(anchor="w")
+
+    contenedor = ttk.Frame(marco)
+    contenedor.pack(fill="both", expand=True)
+    texto = tk.Text(
+        contenedor,
+        width=78,
+        height=20,
+        wrap="word",
+        bg=CAMPO,
+        fg=TEXTO,
+        insertbackground=TEXTO,
+        selectbackground=MORADO,
+        relief="flat",
+        borderwidth=0,
+        padx=10,
+        pady=8,
+        font=("Segoe UI", 9),
+    )
+    barra = ttk.Scrollbar(contenedor, orient="vertical", command=texto.yview)
+    texto.configure(yscrollcommand=barra.set)
+    texto.grid(row=0, column=0, sticky="nsew")
+    barra.grid(row=0, column=1, sticky="ns")
+    contenedor.columnconfigure(0, weight=1)
+    contenedor.rowconfigure(0, weight=1)
+    texto.insert("1.0", _texto_terminos())
+    texto.configure(state="disabled")
+
+    resultado = {"aceptar": False}
+
+    def aceptar(_evento=None) -> None:
+        resultado["aceptar"] = True
+        dialogo.destroy()
+
+    def rechazar(_evento=None) -> None:
+        dialogo.destroy()
+
+    botones = ttk.Frame(marco)
+    botones.pack(fill="x", pady=(14, 0))
+    boton_aceptar = ttk.Button(
+        botones,
+        text="Acepto las condiciones",
+        style="Descargar.TButton",
+        command=aceptar,
+    )
+    boton_aceptar.pack(side="left", padx=(0, 8))
+    ttk.Button(
+        botones,
+        text="No acepto",
+        style="Secundario.TButton",
+        command=rechazar,
+    ).pack(side="left")
+
+    dialogo.protocol("WM_DELETE_WINDOW", rechazar)
+
+    dialogo.update_idletasks()
+    try:
+        x = max(0, (dialogo.winfo_screenwidth() - dialogo.winfo_reqwidth()) // 2)
+        y = max(0, (dialogo.winfo_screenheight() - dialogo.winfo_reqheight()) // 3)
+        dialogo.geometry(f"+{x}+{y}")
+    except tk.TclError:
+        pass
+
+    dialogo.deiconify()
+    dialogo.grab_set()
+    boton_aceptar.focus_set()
+    dialogo.wait_window()
+    return resultado["aceptar"]
+
+
 def ejecutar() -> None:
     """Crea la ventana y arranca el bucle de eventos."""
     raiz = tk.Tk()
+    raiz.withdraw()
+    ajustes = config.cargar_configuracion()
+    if not ajustes.get("terminos_aceptados"):
+        if not aceptar_terminos(raiz):
+            raiz.destroy()
+            return
+        ajustes["terminos_aceptados"] = True
+        config.guardar_configuracion(ajustes)
+    raiz.deiconify()
     Aplicacion(raiz)
     raiz.mainloop()

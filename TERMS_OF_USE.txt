@@ -1,0 +1,117 @@
+CONDICIONES DE USO Y DESCARGO DE RESPONSABILIDAD
+Descargador de video - Version 0.2.1 - Ultima actualizacion: 25 de diciembre de 2026
+
+Estas condiciones regulan el uso de la aplicacion de escritorio "Descargador de
+video" ("la Aplicacion") y prevalecen sobre cualquier descripcion informal que
+figure en el README. Al instalar, ejecutar o utilizar la Aplicacion, la persona
+usuaria ("el Usuario") declara haber leido, entendido y aceptado estas
+condiciones. Si no esta de acuerdo, debe abstenerse de instalar o usar la
+Aplicacion.
+
+Este documento es una plantilla de proteccion razonable, no un asesoramiento
+juridico. Las clausulas siguientes deben revisarse con un profesional del
+derecho de la jurisdiccion del titular antes de publicar la Aplicacion, y no
+sustituyen a las normas imperativas que resulten aplicables.
+
+1. NATURALEZA DE LA APLICACION
+
+La Aplicacion es una herramienta tecnica local que permite descargar y convertir
+contenido audiovisual accesible publicamente o mediante la sesion del propio
+Usuario, utilizando componentes de terceros (yt-dlp y FFmpeg). La Aplicacion:
+
+- no aloja, distribuye, publica ni almacena contenido de terceros;
+- no concede ningun derecho sobre el contenido descargado;
+- no esta afiliada, patrocinada ni autorizada por las plataformas desde las que
+  se descarga contenido;
+- se proporciona "tal cual" y "segun disponibilidad", sin garantia alguna.
+
+2. RESPONSABILIDAD EXCLUSIVA DEL USUARIO
+
+El Usuario es el UNICO responsable del uso que haga de la Aplicacion y del
+contenido que descargue, reproduzca, guarde o comparta. En particular, el
+Usuario se compromete a:
+
+1) Respetar los derechos de autor y derechos conexos. Descargar unicamente
+   contenido propio, de dominio publico o para el que cuente con autorizacion
+   expresa del titular o con un amparo legal (por ejemplo, limites de copia
+   privada o citacion aplicables en su pais).
+2) Cumplir los terminos de servicio de cada plataforma. El uso de la Aplicacion
+   para descargar contenido puede estar prohibido o restringido por las
+   condiciones de la plataforma de origen; el Usuario asume las consecuencias
+   de ese incumplimiento.
+3) No eludir medidas tecnologicas de proteccion ni usar la Aplicacion para
+   acceder a contenido al que no tenga derecho de acceso.
+4) No usar la Aplicacion con fines ilicitos, fraudulentos, difamatorios o que
+   vulneren derechos de terceros, incluida la distribucion no autorizada de
+   obras protegidas.
+5) Cumplir toda la normativa aplicable de su pais o jurisdiccion en materia de
+   propiedad intelectual, proteccion de datos, comunicaciones y comercio.
+6) Asegurarse de que el uso de cookies o sesiones de navegador se realiza sobre
+   sus propias cuentas y conforme a la ley y a los terminos de la plataforma
+   correspondiente.
+
+Cualquier reclamacion, dano, sancion, perdida o gasto (incluidos honorarios de
+abogados) derivado del uso de la Aplicacion por parte del Usuario o del
+contenido que descargue sera responsabilidad exclusiva del Usuario.
+
+3. EXENCION DE GARANTIAS
+
+La Aplicacion se proporciona sin garantia de ningun tipo, expresa o implicita,
+incluidas, entre otras, las garantias de comerciabilidad, idoneidad para un fin
+determinado, ausencia de errores, disponibilidad continua o no infraccion. El
+titular no garantiza que la Aplicacion funcione con todas las plataformas, que
+estas no cambien sus mecanismos tecnicos o sus condiciones, ni que las descargas
+sean exactas, completas o libres de interrupciones.
+
+4. LIMITACION DE RESPONSABILIDAD
+
+En la maxima medida permitida por la ley aplicable, el titular, sus autores y
+colaboradores no seran responsables de danos directos, indirectos, incidentales,
+especiales, punitivos o consecuenciales (incluidos lucro cesante, perdida de
+datos, perdida de archivos, danos en dispositivos, interrupciones de servicio,
+suspension de cuentas, sanciones o reclamaciones de terceros) derivados de o
+relacionados con el uso o la imposibilidad de usar la Aplicacion, aunque se
+hubiera advertido de la posibilidad de tales danos. Al tratarse de una
+Aplicacion gratuita, la responsabilidad total del titular, si la hubiera, no
+excedera el importe abonado por el Usuario por la Aplicacion (cero).
+
+Nada en estas condiciones excluye o limita la responsabilidad que no pueda
+excluirse o limitarse legalmente, como la derivada de dolo o negligencia grave,
+ni los derechos que correspondan al Usuario en su condicion de consumidor
+cuando las normas de su pais resulten imperativas.
+
+5. INDEMNIZACION
+
+El Usuario mantendra indemne al titular, sus autores y colaboradores frente a
+cualquier reclamacion, demanda, perdida, responsabilidad, dano, coste o gasto
+(incluidos honorarios razonables de abogados) presentada por un tercero y
+derivada del uso que el Usuario haga de la Aplicacion, del contenido descargado
+o del incumplimiento de estas condiciones o de la normativa aplicable.
+
+6. COMPONENTES DE TERCEROS Y LICENCIAS
+
+La Aplicacion incluye o utiliza componentes de terceros con sus propias
+licencias (MIT para el codigo propio, GPLv3 para FFmpeg, Unlicense para yt-dlp y
+las licencias de Python y sus bibliotecas). Consulta LICENSE,
+THIRD_PARTY_NOTICES.md y la carpeta licenses/. Dichas licencias regulan el uso
+de esos componentes y no amplian los derechos del Usuario sobre el contenido
+descargado.
+
+La licencia MIT del codigo propio cubre el uso, copia y modificacion del
+software y contiene su propio descargo de garantias y limitacion de
+responsabilidad; estas condiciones de uso la complementan en lo relativo al
+comportamiento del Usuario y al contenido descargado.
+
+7. CAMBIOS EN LA APLICACION Y EN ESTAS CONDICIONES
+
+El titular puede modificar, suspender o retirar la Aplicacion, asi como
+actualizar estas condiciones, en cualquier momento. La version vigente se
+publica en este archivo; el uso continuado de la Aplicacion tras una
+actualizacion implica la aceptacion de las condiciones vigentes.
+
+8. LEY APLICABLE Y JURISDICCION
+
+Estas condiciones se rigen por las leyes del pais de residencia del titular de
+la Aplicacion, sin perjuicio de las normas imperativas de proteccion de los
+consumidores que puedan resultar aplicables. Cualquier controversia se sometara
+a los juzgados y tribunales competentes conforme a la legislacion aplicable.

@@ -50,6 +50,9 @@ AUDIO_BITRATES = ("128", "192", "320")
 # - txt: transcripción en texto plano, sin tiempos.
 SUBTITULOS_FORMATOS = ("srt", "vtt", "txt")
 
+# Modelos de faster-whisper para transcribir cuando no hay subtítulos.
+MODELOS_TRANSCRIPCION = ("tiny", "base", "small", "medium", "large-v3")
+
 # Ajustes iniciales; se sobrescriben con lo guardado en config.json.
 DEFAULT_SETTINGS = {
     "download_dir": str(DOWNLOAD_DIR),
@@ -57,6 +60,8 @@ DEFAULT_SETTINGS = {
     "video_quality": "1080",
     "subtitulos": False,
     "subtitulos_formato": "srt",
+    "transcribir_sin_subtitulos": True,
+    "modelo_transcripcion": "base",
     "incrustar_subtitulos": False,
     "portada": False,
     "guardar_miniatura": False,
@@ -69,6 +74,7 @@ DEFAULT_SETTINGS = {
     "cookies": "ninguno",  # "ninguno" | "chrome" | "edge" | "firefox"
     "audio_format": "mp3",
     "audio_bitrate": "192",
+    "terminos_aceptados": False,
 }
 
 
@@ -116,8 +122,13 @@ def _aplicar_ajustes(ajustes: dict, guardado: dict) -> dict:
     if formato_subtitulos in SUBTITULOS_FORMATOS:
         ajustes["subtitulos_formato"] = formato_subtitulos
 
+    modelo_transcripcion = guardado.get("modelo_transcripcion")
+    if modelo_transcripcion in MODELOS_TRANSCRIPCION:
+        ajustes["modelo_transcripcion"] = modelo_transcripcion
+
     for clave in (
         "subtitulos",
+        "transcribir_sin_subtitulos",
         "incrustar_subtitulos",
         "portada",
         "guardar_miniatura",
@@ -125,6 +136,7 @@ def _aplicar_ajustes(ajustes: dict, guardado: dict) -> dict:
         "abrir_al_terminar",
         "playlist",
         "recortar",
+        "terminos_aceptados",
     ):
         if isinstance(guardado.get(clave), bool):
             ajustes[clave] = guardado[clave]

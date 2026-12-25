@@ -4,3 +4,7 @@
 # Nota: YouTube cambia a menudo; si falla, subir a la última con
 #   .venv/Scripts/python -m pip install -U yt-dlp
 yt-dlp==2026.12.12
+# Transcripción local cuando la plataforma no ofrece subtítulos (Whisper).
+faster-whisper==1.2.1
+# av 19 rompe faster-whisper 1.2.1 (argumento metadata_errors); fijar av 18.
+av==18.0.0

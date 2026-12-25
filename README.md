@@ -121,6 +121,8 @@ assets/                        Icono y casillas del tema oscuro
 bin/                           FFmpeg y FFprobe locales para empaquetar (ignorada por Git)
 config.example.json            Plantilla de configuración sin datos personales
 LICENSE                        Licencia MIT del código propio
+TERMS_OF_USE.md                Condiciones de uso y responsabilidad del usuario
+TERMS_OF_USE.txt               Misma versión en texto plano para el instalador
 THIRD_PARTY_NOTICES.md         Avisos y licencias de componentes de terceros
 licenses/                      Textos completos de licencias de terceros
 DescargadorVideo.spec          Especificación de PyInstaller
@@ -159,7 +161,15 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
   evitar límites de YouTube. Si los activas y fallan al descargarse o
   convertirse (por ejemplo, error 429), la app muestra un aviso y permite
   **descargar solo el video (o audio)** sin subtítulos o cancelar la descarga.
+  Si no hay subtítulos en la plataforma (TikTok, Instagram, X…), la app
+  **transcribe el audio localmente con Whisper** (faster-whisper) usando el
+  modelo elegido en Opciones avanzadas (`tiny`, `base`, `small`, `medium` o
+  `large-v3`; por defecto `base`). La primera vez que se usa un modelo se
+  descarga desde internet y se guarda en la caché del usuario; la transcripción
+  se genera en SRT, VTT o TXT según el formato elegido y funciona en CPU.
 - **Opciones avanzadas**:
+  - **Transcribir el audio con Whisper si no hay subtítulos**: activado por
+    defecto; se puede desactivar o cambiar el modelo.
   - **Incrustar subtítulos** en el video (cuando hay subtítulos disponibles).
   - **Incrustar portada (miniatura)** en el MP4/audio.
   - **Guardar miniatura como imagen** (JPG/PNG/WebP) en la carpeta de descarga.
@@ -184,8 +194,11 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
 - **Audio**: `bestaudio` convertido con FFmpeg a MP3, M4A, OPUS o WAV y bitrate
   128/192/320 kbps (WAV ignora el bitrate).
 - **Solo subtítulos**: descarga únicamente subtítulos/transcripción en
-  español e inglés, en SRT, VTT o TXT. Se pueden incrustar en el video o añadir
-  la miniatura como portada y metadatos (FFmpeg).
+  español e inglés, en SRT, VTT o TXT. Si la plataforma no trae subtítulos y la
+  transcripción con Whisper está activada, descarga solo el audio en una
+  carpeta temporal y genera la transcripción con los tiempos correspondientes.
+  Se pueden incrustar en el video o añadir la miniatura como portada y
+  metadatos (FFmpeg).
 
 ## Pruebas
 
@@ -241,7 +254,7 @@ pyinstaller --noconfirm --clean DescargadorVideo.spec
 El `.spec` genera la carpeta `dist/DescargadorVideo/` con
 `DescargadorVideo.exe`, `_internal/yt_dlp`, los recursos de `assets/`,
 `config.example.json`, `bin/ffmpeg.exe`, `bin/ffprobe.exe`, `LICENSE`,
-`THIRD_PARTY_NOTICES.md` y `licenses/`. El ejecutable no necesita Python
+`TERMS_OF_USE.txt`, `THIRD_PARTY_NOTICES.md` y `licenses/`. El ejecutable no necesita Python
 instalado ni FFmpeg instalado en el sistema.
 
 `dist/` y `build/` están ignorados por Git y se regeneran con el comando
@@ -275,8 +288,28 @@ avisos legales), crea los accesos directos, incluye el desinstalador y no borra
 los datos del usuario. Si cambias código, recursos o el `.spec`, vuelve a
 generar `dist/` antes de recompilar el instalador.
 
+## Uso responsable y responsabilidad del usuario
+
+Esta aplicación es una herramienta técnica para descargar contenido al que
+tengas derecho de acceso. **Tú eres el único responsable** del uso que hagas de
+ella y del contenido que descargues, guardes o compartas: debes respetar los
+derechos de autor, los términos de servicio de cada plataforma y la legislación
+de tu país. La aplicación no aloja contenido, no concede derechos sobre él y no
+está afiliada a las plataformas de origen.
+
+Al instalar o usar la aplicación aceptas las
+[Condiciones de uso y descargo de responsabilidad](TERMS_OF_USE.md), que
+incluyen la exención de garantías, la limitación de responsabilidad y la
+indemnización frente a reclamaciones de terceros. El instalador muestra y exige
+aceptar `TERMS_OF_USE.txt` (versión en texto plano del mismo documento), y en el
+primer arranque la aplicación muestra las condiciones y solo continúa si pulsas
+**Acepto las condiciones**; la aceptación se guarda en `config.json`
+(`terminos_aceptados`). Si rechazas, la aplicación se cierra.
+
 ## Licencias
 
+- **Condiciones de uso:** `TERMS_OF_USE.md` (responsabilidad del usuario,
+  descargo de garantías y limitación de responsabilidad).
 - **Código propio de Descargador de video:** licencia **MIT**. Consulta
   `LICENSE`.
 - **FFmpeg (incluido):** FFmpeg 9.1, build `9.1-essentials_build-www.gyan.dev`
@@ -289,6 +322,12 @@ generar `dist/` antes de recompilar el instalador.
 - **yt-dlp:** licencia **Unlicense** (dedicación al dominio público). Texto en
   `licenses/yt-dlp-UNLICENSE.txt`; proyecto
   [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp).
+- **faster-whisper 1.2.1, CTranslate2 4.9.x, av 18 y modelos Whisper de
+  Systran:** transcripción local. faster-whisper y CTranslate2 usan licencia
+  MIT; av usa licencia BSD-3-Clause; los modelos Whisper se publican bajo
+  licencia MIT. Los modelos no se incluyen en el instalador: se descargan en
+  la caché de HuggingFace del usuario la primera vez que se usan.
 - **Python, Tkinter y las dependencias empaquetadas:** cada componente mantiene
   su propia licencia. El ejecutable de PyInstaller incluye el intérprete de
-  Python y las bibliotecas de yt-dlp instaladas en el entorno de compilación.
+  Python y las bibliotecas de yt-dlp y faster-whisper instaladas en el entorno
+  de compilación.

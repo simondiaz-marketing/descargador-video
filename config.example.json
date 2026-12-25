@@ -4,6 +4,8 @@
   "video_quality": "1080",
   "subtitulos": false,
   "subtitulos_formato": "srt",
+  "transcribir_sin_subtitulos": true,
+  "modelo_transcripcion": "base",
   "incrustar_subtitulos": false,
   "portada": false,
   "guardar_miniatura": false,
@@ -15,5 +17,6 @@
   "recorte_fin": "",
   "cookies": "ninguno",
   "audio_format": "mp3",
-  "audio_bitrate": "192"
+  "audio_bitrate": "192",
+  "terminos_aceptados": false
 }

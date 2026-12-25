@@ -15,7 +15,9 @@ import glob
 import html
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import Callable
@@ -24,7 +26,7 @@ from urllib.parse import urlparse
 import yt_dlp
 from yt_dlp.utils import DownloadError
 
-from app import config
+from app import config, transcripcion
 from app.config import (
     AUDIO_BITRATES,
     AUDIO_FORMATOS,
@@ -72,6 +74,10 @@ class ErrorDeRed(ErrorDescarga):
 
 class DescargaCancelada(ErrorDescarga):
     """El usuario canceló la descarga en curso."""
+
+
+class TranscripcionFallida(ErrorDescarga):
+    """No se pudo transcribir el audio cuando no había subtítulos."""
 
 
 # --------------------------------------------------------------------------
@@ -441,6 +447,161 @@ def _clasificar_error(mensaje: str) -> ErrorDescarga:
     return ErrorDescarga(f"Fallo la descarga: {mensaje}")
 
 
+def _transcribir_a_archivo(
+    media: str | Path,
+    base_sin_extension: str | Path,
+    formato_salida: str,
+    modelo: str,
+    al_progreso: Callable[[dict], None] | None,
+    cancelacion: threading.Event | None,
+    duracion: float | None = None,
+    ffmpeg_local: Path | None = None,
+) -> Path:
+    """Transcribe ``media`` y escribe el resultado junto al archivo base."""
+
+    def progreso(fraccion: float) -> None:
+        if al_progreso is not None:
+            al_progreso({"status": "transcribiendo", "porcentaje": fraccion * 100})
+
+    if al_progreso is not None:
+        al_progreso({"status": "transcribiendo", "porcentaje": 0})
+    try:
+        segmentos = transcripcion.transcribir(
+            media,
+            modelo=modelo,
+            al_progreso=progreso,
+            cancelacion=cancelacion,
+            duracion=duracion,
+        )
+    except transcripcion.TranscripcionCancelada as exc:
+        raise DescargaCancelada(str(exc)) from exc
+    except transcripcion.ErrorTranscripcion as exc:
+        raise TranscripcionFallida(str(exc)) from exc
+    if not segmentos:
+        raise TranscripcionFallida("Whisper no detectó voz en el audio.")
+    ruta_salida = Path(f"{base_sin_extension}.{formato_salida}")
+    try:
+        return transcripcion.escribir_transcripcion(
+            segmentos, ruta_salida, formato_salida
+        )
+    except (OSError, transcripcion.ErrorTranscripcion) as exc:
+        raise TranscripcionFallida(
+            f"No se pudo guardar la transcripción: {exc}"
+        ) from exc
+
+
+def _incrustar_subtitulo(ruta_video: Path, ruta_subtitulo: Path) -> None:
+    """Incrusta (softsub) un SRT/VTT en un MP4; si falla, deja el archivo aparte."""
+    ruta_video = Path(ruta_video)
+    if ruta_video.suffix.lower() != ".mp4":
+        return
+    local = ruta_ffmpeg_local()
+    ejecutable = str(local) if local is not None else (shutil.which("ffmpeg") or "ffmpeg")
+    salida = ruta_video.with_name(ruta_video.stem + ".subs.mp4")
+    comando = [
+        ejecutable,
+        "-y",
+        "-i",
+        str(ruta_video),
+        "-i",
+        str(ruta_subtitulo),
+        "-map",
+        "0",
+        "-map",
+        "1:0",
+        "-c",
+        "copy",
+        "-c:s",
+        "mov_text",
+        "-metadata:s:s:0",
+        "language=spa",
+        str(salida),
+    ]
+    try:
+        resultado = subprocess.run(
+            comando, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
+        )
+    except OSError:
+        return
+    if resultado.returncode == 0 and salida.exists():
+        salida.replace(ruta_video)
+    else:
+        salida.unlink(missing_ok=True)
+
+
+def _transcribir_solo_audio(
+    url: str,
+    base_sin_extension: str | Path,
+    formato_salida: str,
+    modelo: str,
+    carpeta: Path,
+    al_progreso: Callable[[dict], None] | None,
+    cancelacion: threading.Event | None,
+    noplaylist: bool,
+    cookies: str | None,
+    ffmpeg_local: Path | None,
+) -> Path:
+    """Descarga solo el audio en una carpeta temporal y lo transcribe."""
+    with tempfile.TemporaryDirectory(prefix="descargadorvideo_") as temporal:
+        temporal_path = Path(temporal)
+        opciones = {
+            "outtmpl": str(temporal_path / "audio.%(ext)s"),
+            "format": "bestaudio/best",
+            "noplaylist": noplaylist,
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "ignoreconfig": True,
+            "cachedir": False,
+        }
+        if cookies and cookies != "ninguno":
+            opciones["cookiesfrombrowser"] = (cookies,)
+        if ffmpeg_local is not None:
+            opciones["ffmpeg_location"] = str(ffmpeg_local)
+        hooks = []
+        hook_cancelacion = _crear_hook_cancelacion(cancelacion)
+        if hook_cancelacion is not None:
+            hooks.append(hook_cancelacion)
+        hook_progreso = _crear_hook_progreso(al_progreso)
+        if hook_progreso is not None:
+            hooks.append(hook_progreso)
+        if hooks:
+            opciones["progress_hooks"] = hooks
+        try:
+            with yt_dlp.YoutubeDL(opciones) as ydl:
+                info = ydl.extract_info(url, download=True)
+                if info is None:
+                    raise ErrorDescarga("yt-dlp no devolvió información del video.")
+                if "entries" in info:
+                    info = next(iter(info["entries"]))
+                if cancelacion is not None and cancelacion.is_set():
+                    raise DescargaCancelada("Descarga cancelada por el usuario.")
+                descargas = info.get("requested_downloads") or []
+                ruta_audio = None
+                if descargas and descargas[0].get("filepath"):
+                    ruta_audio = Path(descargas[0]["filepath"])
+                elif info.get("filepath"):
+                    ruta_audio = Path(info["filepath"])
+                if ruta_audio is None or not ruta_audio.exists():
+                    candidatos = [p for p in temporal_path.iterdir() if p.is_file()]
+                    ruta_audio = candidatos[0] if candidatos else None
+                if ruta_audio is None:
+                    raise ErrorDescarga("No se pudo descargar el audio para transcribir.")
+                duracion = info.get("duration")
+                return _transcribir_a_archivo(
+                    ruta_audio,
+                    base_sin_extension,
+                    formato_salida,
+                    modelo,
+                    al_progreso,
+                    cancelacion,
+                    duracion=duracion,
+                    ffmpeg_local=ffmpeg_local,
+                )
+        except DownloadError as exc:
+            raise _clasificar_error(str(exc)) from exc
+
+
 def descargar(
     url: str,
     formato: str = "video",
@@ -459,12 +620,22 @@ def descargar(
     metadatos: bool = False,
     recorte: tuple[str, str] | None = None,
     cookies: str | None = None,
+    transcribir_sin_subtitulos: bool = False,
+    modelo_transcripcion: str = transcripcion.MODELO_POR_DEFECTO,
 ) -> Path:
     """Descarga ``url`` y devuelve la ruta del archivo final.
 
-    Lanza ``ErrorDescarga`` (o una subclase) ante cualquier problema conocido.
-    Si ``cancelacion`` se activa, aborta con ``DescargaCancelada``.
+    Si ``subtitulos`` está activo y la plataforma no entrega subtítulos,
+    ``transcribir_sin_subtitulos`` genera la transcripción con Whisper a partir
+    del audio descargado. Lanza ``ErrorDescarga`` (o una subclase) ante
+    cualquier problema conocido. Si ``cancelacion`` se activa, aborta con
+    ``DescargaCancelada``.
     """
+    if transcribir_sin_subtitulos and modelo_transcripcion not in (
+        transcripcion.MODELOS_TRANSCRIPCION
+    ):
+        raise ValueError(f"Modelo de transcripción no soportado: {modelo_transcripcion!r}")
+
     opciones = crear_opciones(
         url,
         formato=formato,
@@ -501,33 +672,113 @@ def descargar(
     if ffmpeg_local is not None:
         opciones["ffmpeg_location"] = str(ffmpeg_local)
 
-    try:
-        with yt_dlp.YoutubeDL(opciones) as ydl:
+    def extraer(opts: dict) -> tuple[dict, Path | None, Path]:
+        with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
             if info is None:
                 raise ErrorDescarga("yt-dlp no devolvió información del video.")
             if "entries" in info:  # lista: tomamos el primer elemento
                 info = next(iter(info["entries"]))
             ruta = _ruta_final(ydl, info)
-            if subtitulos and subtitulos_formato == "txt":
-                convertidos = _convertir_subtitulos_a_txt(carpeta, info, ruta)
-                if formato == "subtitulos" and convertidos:
-                    ruta = convertidos[0]
-            elif formato == "subtitulos":
-                subtitulos_descargados = _rutas_subtitulos(carpeta, info, ruta)
-                if subtitulos_descargados:
-                    ruta = subtitulos_descargados[0]
+            base = Path(ydl.prepare_filename(info)).with_suffix("")
+        return info, ruta, base
+
+    try:
+        try:
+            info, ruta, base = extraer(opciones)
+        except DownloadError as exc:
+            mensaje = str(exc)
+            if not (
+                subtitulos
+                and formato != "subtitulos"
+                and _es_error_subtitulos(mensaje)
+            ):
+                raise _clasificar_error(mensaje) from exc
+            if not transcribir_sin_subtitulos:
+                raise SubtitulosNoDisponibles(mensaje) from exc
+            # Reintenta sin subtítulos y luego transcribe el audio.
+            opciones_sin_subs = crear_opciones(
+                url,
+                formato=formato,
+                calidad=calidad,
+                subtitulos=False,
+                subtitulos_formato=subtitulos_formato,
+                carpeta_salida=carpeta_salida,
+                al_progreso=al_progreso,
+                noplaylist=noplaylist,
+                formato_audio=formato_audio,
+                bitrate_audio=bitrate_audio,
+                cancelacion=cancelacion,
+                incrustar_subtitulos=False,
+                portada=portada,
+                guardar_miniatura=guardar_miniatura,
+                metadatos=metadatos,
+                recorte=recorte,
+                cookies=cookies,
+            )
+            if ffmpeg_local is not None:
+                opciones_sin_subs["ffmpeg_location"] = str(ffmpeg_local)
+            try:
+                info, ruta, base = extraer(opciones_sin_subs)
+            except DownloadError as exc2:
+                raise _clasificar_error(str(exc2)) from exc2
     except DescargaCancelada:
         raise
-    except DownloadError as exc:
-        mensaje = str(exc)
-        if (
-            subtitulos
-            and formato != "subtitulos"
-            and _es_error_subtitulos(mensaje)
-        ):
-            raise SubtitulosNoDisponibles(mensaje) from exc
-        raise _clasificar_error(mensaje) from exc
+
+    ruta_subtitulos: Path | None = None
+    if subtitulos and subtitulos_formato == "txt":
+        convertidos = _convertir_subtitulos_a_txt(
+            carpeta, info, ruta if formato != "subtitulos" else None
+        )
+        if convertidos:
+            ruta_subtitulos = convertidos[0]
+    elif subtitulos:
+        encontrados = _rutas_subtitulos(
+            carpeta, info, ruta if formato != "subtitulos" else None
+        )
+        if encontrados:
+            ruta_subtitulos = encontrados[0]
+
+    if subtitulos and ruta_subtitulos is None:
+        if not transcribir_sin_subtitulos:
+            if formato == "subtitulos":
+                raise ErrorDescarga(
+                    "Este video no tiene subtítulos disponibles en la plataforma."
+                )
+        elif formato == "subtitulos":
+            transcripcion_path = _transcribir_solo_audio(
+                url,
+                base,
+                subtitulos_formato,
+                modelo_transcripcion,
+                carpeta,
+                al_progreso,
+                cancelacion,
+                noplaylist,
+                cookies,
+                ffmpeg_local,
+            )
+            return transcripcion_path
+        else:
+            if ruta is None or not Path(ruta).exists():
+                raise ErrorDescarga(
+                    "La descarga terminó pero no se encontró el archivo."
+                )
+            ruta_subtitulos = _transcribir_a_archivo(
+                ruta,
+                Path(ruta).with_suffix(""),
+                subtitulos_formato,
+                modelo_transcripcion,
+                al_progreso,
+                cancelacion,
+                duracion=info.get("duration"),
+                ffmpeg_local=ffmpeg_local,
+            )
+            if incrustar_subtitulos and subtitulos_formato in ("srt", "vtt"):
+                _incrustar_subtitulo(Path(ruta), ruta_subtitulos)
+    elif formato == "subtitulos":
+        if ruta_subtitulos is not None:
+            ruta = ruta_subtitulos
 
     if ruta is None or not Path(ruta).exists():
         raise ErrorDescarga("La descarga terminó pero no se encontró el archivo.")

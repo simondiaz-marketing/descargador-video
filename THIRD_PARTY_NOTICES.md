@@ -32,6 +32,17 @@ fuente correspondiente, abre un issue en el repositorio del proyecto.
 - **Texto completo:** `licenses/yt-dlp-UNLICENSE.txt`.
 - **Proyecto:** https://github.com/yt-dlp/yt-dlp
 
+## faster-whisper / CTranslate2 / av (transcripción local)
+
+- **faster-whisper 1.2.1:** licencia MIT.
+  https://github.com/SYSTRAN/faster-whisper
+- **CTranslate2 4.9.x:** licencia MIT.
+  https://github.com/OpenNMT/CTranslate2
+- **PyAV (`av`) 18.0.0:** licencia BSD-3-Clause.
+  https://github.com/PyAV-Org/PyAV
+- **Modelos Whisper (`tiny`, `base`, `small`, `medium`, `large-v3`):** licencia
+  MIT; se descargan bajo demanda en la caché de HuggingFace del usuario.
+
 ## Python, Tkinter y otras dependencias
 
 El ejecutable empaquetado con PyInstaller incluye el intérprete de Python, las
