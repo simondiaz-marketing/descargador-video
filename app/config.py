@@ -37,7 +37,7 @@ ERROR_LOG = USER_DATA_DIR / "errores.log"
 NAVEGADORES_COOKIES = ("chrome", "edge", "firefox")
 
 APP_NAME = "Descargador de video"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 
 CALIDADES = ("360", "720", "1080", "1440", "2160")
 
@@ -75,6 +75,8 @@ DEFAULT_SETTINGS = {
     "audio_format": "mp3",
     "audio_bitrate": "192",
     "terminos_aceptados": False,
+    # Comprobación silenciosa de nuevas Releases al iniciar.
+    "buscar_actualizaciones": True,
 }
 
 
@@ -137,6 +139,7 @@ def _aplicar_ajustes(ajustes: dict, guardado: dict) -> dict:
         "playlist",
         "recortar",
         "terminos_aceptados",
+        "buscar_actualizaciones",
     ):
         if isinstance(guardado.get(clave), bool):
             ajustes[clave] = guardado[clave]

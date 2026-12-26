@@ -14,17 +14,19 @@ import sys
 import threading
 import tkinter as tk
 import uuid
+import webbrowser
 from datetime import date, datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from app import config, historial, registro
+from app import actualizaciones, config, historial, registro
 from app.downloader import (
     DescargaCancelada,
     ErrorDescarga,
     SubtitulosNoDisponibles,
     _segundos,
     descargar,
+    estimar_tamano_descarga,
     obtener_info,
     url_valida,
 )
@@ -53,6 +55,7 @@ CANCELADA = "cancelada"
 INFO = "info"
 INFO_ERROR = "info_error"
 AVISO_SUBS = "aviso_subs"
+ACTUALIZACION = "actualizacion"
 
 
 def aplicar_estilo(raiz: tk.Tk) -> ttk.Style:
@@ -329,6 +332,30 @@ def _segundos_o_nada(texto: str) -> int | None:
         return _segundos(texto)
     except (ValueError, AttributeError):
         return None
+
+
+ETIQUETAS_POSTPROCESADOR = {
+    "Merger": "Uniendo video y audio con FFmpeg",
+    "ExtractAudio": "Convirtiendo el audio con FFmpeg",
+    "VideoConvertor": "Convirtiendo el video con FFmpeg",
+    "Remuxer": "Reempaquetando el video",
+    "Metadata": "Añadiendo metadatos",
+    "EmbedThumbnail": "Incrustando la portada",
+    "ThumbnailsConvertor": "Convirtiendo la miniatura",
+    "EmbedSubtitle": "Incrustando los subtítulos",
+    "SubtitlesConvertor": "Convirtiendo los subtítulos",
+    "FixupM4a": "Ajustando el audio",
+    "FixupM3u8": "Ajustando el video",
+    "FixupStretched": "Ajustando la proporción del video",
+    "FixupTimestamp": "Ajustando las marcas de tiempo",
+    "FixupDuration": "Ajustando la duración",
+    "MoveFilesAfterDownload": "Moviendo los archivos descargados",
+}
+
+
+def etiqueta_postprocesador(nombre: str) -> str:
+    """Texto en español para el posprocesador de yt-dlp en curso."""
+    return ETIQUETAS_POSTPROCESADOR.get(nombre, "Procesando archivo con FFmpeg")
 
 
 def _mmss(segundos: float) -> str:
@@ -882,7 +909,10 @@ class Aplicacion(ttk.Frame):
         self._respuesta_subs = False
         self._sondeo_activo = True
         self._after_info: str | None = None
+        self._after_actualizaciones: str | None = None
         self._peticion_info = 0
+        self._comprobando_actualizacion = False
+        self._estado_previo_actualizacion = ""
 
         # Cola en memoria: cada elemento es {id, parametros, estado}.
         self.items_cola: list[dict] = []
@@ -924,12 +954,16 @@ class Aplicacion(ttk.Frame):
         self.recorte_inicio = tk.StringVar(value=ajustes["recorte_inicio"])
         self.recorte_fin = tk.StringVar(value=ajustes["recorte_fin"])
         self.cookies = tk.StringVar(value=ajustes["cookies"])
+        self.buscar_actualizaciones = tk.BooleanVar(
+            value=bool(ajustes.get("buscar_actualizaciones", True))
+        )
         self.carpeta = tk.StringVar(value=ajustes["download_dir"])
         self.info_video = tk.StringVar(value="")
         self.estado = tk.StringVar(value="Listo.")
         self._avanzado_visible = False
         self._cola_visible = False
         self._info_actual: dict = {}
+        self._info_url: str = ""
         self._parametros_actuales: dict = {}
         self._anim_boton: str | None = None
         self._color_boton = MORADO
@@ -956,6 +990,7 @@ class Aplicacion(ttk.Frame):
         raiz.bind("<Control-H>", self._atajo_historial)
         raiz.protocol("WM_DELETE_WINDOW", self._cerrar)
         self._programar_sondeo()
+        self._programar_actualizaciones()
 
     # ------------------------------------------------------------------
     # Construcción de la interfaz
@@ -1667,6 +1702,20 @@ class Aplicacion(ttk.Frame):
         menu.add_cascade(label="Historial", menu=submenu_hist)
         menu.add_separator()
         menu.add_command(
+            label=f"Versión instalada: {config.APP_VERSION}",
+            state="disabled",
+        )
+        menu.add_command(
+            label="Buscar actualizaciones…",
+            command=lambda: self.comprobar_actualizaciones(manual=True),
+        )
+        menu.add_checkbutton(
+            label="Avisar de versiones nuevas al iniciar",
+            variable=self.buscar_actualizaciones,
+            command=self._guardar_ajustes,
+        )
+        menu.add_separator()
+        menu.add_command(
             label="Abrir carpeta de descargas",
             command=self._abrir_carpeta_descargas,
         )
@@ -1677,6 +1726,79 @@ class Aplicacion(ttk.Frame):
             menu.tk_popup(max(0, x), y)
         finally:
             menu.grab_release()
+
+    def _programar_actualizaciones(self) -> None:
+        """Comprueba si hay Release nueva en cada arranque (si está activado)."""
+        if not self.buscar_actualizaciones.get():
+            return
+        self._after_actualizaciones = self.raiz.after(
+            1500, self._comprobar_actualizaciones_al_iniciar
+        )
+
+    def _comprobar_actualizaciones_al_iniciar(self) -> None:
+        self._after_actualizaciones = None
+        if self.buscar_actualizaciones.get():
+            self.comprobar_actualizaciones(manual=False)
+
+    def comprobar_actualizaciones(self, manual: bool = True) -> None:
+        """Lanza la comprobación en segundo plano; el hilo nunca toca widgets."""
+        if self._comprobando_actualizacion:
+            if manual:
+                messagebox.showinfo(
+                    "Actualizaciones",
+                    "Ya se está comprobando si hay una versión nueva.",
+                    parent=self.raiz,
+                )
+            return
+        self._comprobando_actualizacion = True
+        if manual:
+            self._estado_previo_actualizacion = self.estado.get()
+            self._mostrar_estado("Buscando actualizaciones…")
+        threading.Thread(
+            target=self._trabajar_actualizacion, args=(manual,), daemon=True
+        ).start()
+
+    def _trabajar_actualizacion(self, manual: bool) -> None:
+        resultado = actualizaciones.comprobar(version_actual=config.APP_VERSION)
+        self.cola.put((ACTUALIZACION, (manual, resultado)))
+
+    def _aplicar_resultado_actualizacion(self, manual: bool, resultado) -> None:
+        self._comprobando_actualizacion = False
+        if manual and self.estado.get() == "Buscando actualizaciones…":
+            self._mostrar_estado(self._estado_previo_actualizacion or "Listo.")
+        if resultado.estado == "disponible" and resultado.actualizacion is not None:
+            abrir = messagebox.askyesno(
+                "Nueva versión disponible",
+                actualizaciones.mensaje_actualizacion(resultado),
+                parent=self.raiz,
+            )
+            if abrir:
+                self._abrir_pagina_release(resultado.actualizacion.url_release)
+        elif manual and resultado.estado == "actualizada":
+            messagebox.showinfo(
+                "Actualizaciones",
+                f"Tienes la última versión ({resultado.version_actual}).",
+                parent=self.raiz,
+            )
+        elif manual:
+            messagebox.showwarning(
+                "Actualizaciones",
+                "No se pudo comprobar si hay una versión nueva.\n\n"
+                f"{resultado.detalle}",
+                parent=self.raiz,
+            )
+
+    def _abrir_pagina_release(self, url: str) -> None:
+        if not isinstance(url, str) or not url.startswith("https://"):
+            return
+        try:
+            webbrowser.open(url, new=2)
+        except Exception as exc:
+            messagebox.showerror(
+                "No se pudo abrir",
+                f"No se pudo abrir la página de la Release:\n{exc}",
+                parent=self.raiz,
+            )
 
     def _abrir_carpeta_descargas(self) -> None:
         carpeta = Path(self.carpeta.get().strip() or config.DOWNLOAD_DIR)
@@ -1871,6 +1993,7 @@ class Aplicacion(ttk.Frame):
         if peticion != self._peticion_info:
             return  # respuesta de una URL anterior
         self._info_actual = datos
+        self._info_url = self.url.get().strip()
         partes = [datos.get("titulo") or ""]
         if datos.get("canal"):
             partes.append(datos["canal"])
@@ -1923,6 +2046,7 @@ class Aplicacion(ttk.Frame):
 
         self.info_video.set("")
         self._info_actual = {}
+        self._info_url = ""
         self._parametros_actuales = {}
         self.ultima_descarga = None
         self.linea_tiempo.limpiar()
@@ -2021,18 +2145,44 @@ class Aplicacion(ttk.Frame):
                 return None
             recorte = (inicio, fin)
 
+        necesario = None
+        if self._info_url == url and self._info_actual and not self.playlist.get():
+            necesario = estimar_tamano_descarga(
+                self._info_actual,
+                formato=self.formato.get(),
+                calidad=self.calidad.get(),
+                formato_audio=self.formato_audio.get(),
+                bitrate_audio=self.bitrate_audio.get(),
+                recorte=recorte,
+            )
+            if necesario:
+                # Durante la unión/conversión con FFmpeg conviven el archivo
+                # original y el resultado: se necesita espacio para ambos.
+                necesario = int(necesario * 2)
+
         try:
             libre = shutil.disk_usage(carpeta).free
         except OSError:
             libre = None
-        if libre is not None and libre < ESPACIO_MINIMO:
-            seguir = messagebox.askyesno(
-                "Poco espacio en disco",
-                f"Quedan menos de 200 MB libres en:\n{carpeta}\n\n¿Continuar de todos modos?",
-                parent=self.raiz,
-            )
-            if not seguir:
-                return None
+        if libre is not None:
+            if necesario and libre < necesario + ESPACIO_MINIMO:
+                seguir = messagebox.askyesno(
+                    "Poco espacio en disco",
+                    f"El archivo puede necesitar hasta ~{_bytes(necesario)} "
+                    f"(incluye espacio temporal para FFmpeg) y quedan "
+                    f"{_bytes(libre)} libres en:\n{carpeta}\n\n¿Continuar de todos modos?",
+                    parent=self.raiz,
+                )
+                if not seguir:
+                    return None
+            elif not necesario and libre < ESPACIO_MINIMO:
+                seguir = messagebox.askyesno(
+                    "Poco espacio en disco",
+                    f"Quedan menos de 200 MB libres en:\n{carpeta}\n\n¿Continuar de todos modos?",
+                    parent=self.raiz,
+                )
+                if not seguir:
+                    return None
 
         return {
             "url": url,
@@ -2186,6 +2336,9 @@ class Aplicacion(ttk.Frame):
                     if self._respuesta_subs:
                         self._mostrar_estado("Descargando sin subtítulos…")
                     self._evento_subs.set()
+                elif tipo == ACTUALIZACION:
+                    manual, resultado = dato  # type: ignore[misc]
+                    self._aplicar_resultado_actualizacion(bool(manual), resultado)
                 elif tipo in (ERROR, CANCELADA, FIN):
                     item_id, valor = dato  # type: ignore[misc]
                     self._resolver_item(tipo, item_id, valor)
@@ -2255,8 +2408,11 @@ class Aplicacion(ttk.Frame):
                 texto = f"{_bytes(hecho)} descargados"
             self._mostrar_estado(f"Descargando… {texto}")
         elif estado == "finished":
-            self.barra["value"] = 100
-            self._mostrar_estado("Procesando archivo…")
+            # Se dispara por cada pista (video y audio); el posprocesado
+            # avisará cuando FFmpeg empiece de verdad.
+            self._mostrar_estado("Descarga completa; preparando el archivo…")
+        elif estado == "postprocessing":
+            self._aplicar_postprocesado(datos)
         elif estado == "transcribiendo":
             porcentaje = datos.get("porcentaje")
             if porcentaje is not None:
@@ -2266,6 +2422,36 @@ class Aplicacion(ttk.Frame):
                 self._mostrar_estado("Transcribiendo audio…")
         elif estado == "error":
             self._mostrar_estado("Error en la descarga.", "error")
+
+    def _aplicar_postprocesado(self, datos: dict) -> None:
+        etiqueta = etiqueta_postprocesador(str(datos.get("postprocessor") or ""))
+        fase = datos.get("fase")
+        if fase == "inicio":
+            self.barra["value"] = 0
+            self._mostrar_estado(f"{etiqueta}…")
+        elif fase == "progreso":
+            partes: list[str] = []
+            porcentaje = datos.get("percent")
+            if porcentaje is not None:
+                porcentaje = max(0.0, min(100.0, float(porcentaje)))
+                self.barra["value"] = porcentaje
+                partes.append(f"{porcentaje:.1f}%")
+            salida = datos.get("out_time")
+            duracion = datos.get("duracion")
+            if salida is not None and duracion:
+                partes.append(f"{_mmss(salida)} / {_mmss(duracion)}")
+            velocidad = datos.get("speed")
+            if velocidad:
+                partes.append(f"{velocidad:.1f}x")
+            if datos.get("eta"):
+                partes.append(f"faltan {_mmss(datos['eta'])}")
+            detalle = " · ".join(partes)
+            self._mostrar_estado(
+                f"{etiqueta}… {detalle}" if detalle else f"{etiqueta}…"
+            )
+        elif fase == "fin":
+            self.barra["value"] = 100
+            self._mostrar_estado("Preparando el archivo final…")
 
     def _avisar_fin(self) -> None:
         """Aviso discreto si la ventana está minimizada o en segundo plano."""
@@ -2368,6 +2554,7 @@ class Aplicacion(ttk.Frame):
                 "audio_bitrate": self.bitrate_audio.get(),
                 # La ventana principal solo se abre tras aceptar las condiciones.
                 "terminos_aceptados": True,
+                "buscar_actualizaciones": bool(self.buscar_actualizaciones.get()),
             }
         )
         # Si no se puede escribir (disco lleno, permisos…), la app sigue
@@ -2397,6 +2584,11 @@ class Aplicacion(ttk.Frame):
         if self._after_info is not None:
             try:
                 self.raiz.after_cancel(self._after_info)
+            except tk.TclError:
+                pass
+        if self._after_actualizaciones is not None:
+            try:
+                self.raiz.after_cancel(self._after_actualizaciones)
             except tk.TclError:
                 pass
         self.raiz.destroy()

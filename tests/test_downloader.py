@@ -233,6 +233,10 @@ def test_obtener_info_devuelve_titulo_canal_duracion(monkeypatch):
         "duracion": 98,
         "subtitulos": [],
         "automaticos": [],
+        "tamanos": {
+            "360": None, "720": None, "1080": None,
+            "1440": None, "2160": None, "best": None, "audio": None,
+        },
     }
 
 
@@ -257,6 +261,10 @@ def test_obtener_info_toma_primera_entrada_de_lista(monkeypatch):
         "duracion": None,
         "subtitulos": [],
         "automaticos": [],
+        "tamanos": {
+            "360": None, "720": None, "1080": None,
+            "1440": None, "2160": None, "best": None, "audio": None,
+        },
     }
 
 

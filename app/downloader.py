@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import glob
 import html
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
@@ -78,6 +81,10 @@ class DescargaCancelada(ErrorDescarga):
 
 class TranscripcionFallida(ErrorDescarga):
     """No se pudo transcribir el audio cuando no había subtítulos."""
+
+
+class EspacioInsuficiente(ErrorDescarga):
+    """No hay espacio libre en disco para completar la descarga o el procesado."""
 
 
 # --------------------------------------------------------------------------
@@ -180,6 +187,556 @@ def _crear_hook_cancelacion(cancelacion: threading.Event | None):
             raise DescargaCancelada("Descarga cancelada por el usuario.")
 
     return hook
+
+
+# --------------------------------------------------------------------------
+# Espacio en disco y posprocesado con FFmpeg (progreso y cancelación)
+# --------------------------------------------------------------------------
+# Holgura que se exige libre además de lo que falta por escribir.
+MARGEN_ESPACIO = 100 * 1024 * 1024  # 100 MiB
+_INTERVALO_ESPACIO = 1.0
+_CANDADO_FFMPEG = threading.Lock()
+
+
+def _formatear_tamano(cantidad: float) -> str:
+    valor = float(cantidad)
+    for unidad in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if valor < 1024 or unidad == "TiB":
+            return f"{valor:.1f} {unidad}"
+        valor /= 1024
+    return f"{valor:.1f} TiB"
+
+
+def _segundos_ffmpeg(bloque: dict) -> float | None:
+    """Lee el tiempo procesado de un bloque ``-progress`` de FFmpeg."""
+    for clave in ("out_time_us", "out_time_ms"):
+        valor = bloque.get(clave)
+        if valor and valor != "N/A":
+            try:
+                return int(valor) / 1_000_000
+            except ValueError:
+                pass
+    texto = bloque.get("out_time")
+    if texto and texto != "N/A":
+        try:
+            horas, minutos, segundos = str(texto).split(":")
+            return int(horas) * 3600 + int(minutos) * 60 + float(segundos)
+        except (ValueError, AttributeError):
+            return None
+    return None
+
+
+def _velocidad_ffmpeg(texto: object) -> float | None:
+    if not texto or texto == "N/A":
+        return None
+    try:
+        return float(str(texto).rstrip("x"))
+    except ValueError:
+        return None
+
+
+class _SeguimientoFFmpeg:
+    """Recibe el ciclo de vida de los posprocesadores y el progreso de FFmpeg.
+
+    Los estados se envían por ``al_progreso`` con ``status="postprocessing"``:
+    ``fase="inicio"`` al empezar cada posprocesador, ``fase="progreso"`` con
+    ``percent``/``out_time``/``speed``/``eta`` mientras FFmpeg trabaja y
+    ``fase="fin"`` al terminar.
+    """
+
+    def __init__(
+        self,
+        al_progreso: Callable[[dict], None] | None = None,
+        cancelacion: threading.Event | None = None,
+        duracion_recorte: float | None = None,
+    ) -> None:
+        self.al_progreso = al_progreso
+        self.cancelacion = cancelacion
+        self.duracion_recorte = duracion_recorte
+        self.postprocesador: str | None = None
+        self.duracion: float | None = None
+        self._candado = threading.Lock()
+
+    def cancelado(self) -> bool:
+        return self.cancelacion is not None and self.cancelacion.is_set()
+
+    def _emitir(self, estado: dict) -> None:
+        if self.al_progreso is None:
+            return
+        try:
+            self.al_progreso(estado)
+        except Exception:  # un fallo en la UI nunca debe abortar la descarga
+            pass
+
+    def _comprobar_espacio_union(self, info: dict) -> None:
+        archivos = info.get("__files_to_merge") or []
+        tamano = 0
+        for archivo in archivos:
+            try:
+                tamano += os.path.getsize(archivo)
+            except (OSError, TypeError):
+                pass
+        if tamano <= 0:
+            return
+        destino = info.get("filepath") or (archivos[0] if archivos else None)
+        if not destino:
+            return
+        carpeta = Path(destino).parent
+        try:
+            libre = shutil.disk_usage(carpeta).free
+        except OSError:
+            return
+        if libre < tamano + MARGEN_ESPACIO:
+            raise EspacioInsuficiente(
+                "No hay espacio suficiente para unir video y audio: se necesitan "
+                f"~{_formatear_tamano(tamano + MARGEN_ESPACIO)} y quedan "
+                f"{_formatear_tamano(libre)} libres en {carpeta}."
+            )
+
+    def al_postprocesar(self, estado: dict) -> None:
+        """Hook de ``postprocessor_hooks`` de yt-dlp."""
+        tipo = estado.get("status")
+        nombre = str(estado.get("postprocessor") or "")
+        if tipo == "started":
+            if self.cancelado():
+                raise DescargaCancelada("Descarga cancelada por el usuario.")
+            info = estado.get("info_dict") or {}
+            duracion = info.get("duration")
+            if not isinstance(duracion, (int, float)) or duracion <= 0:
+                duracion = None
+            if self.duracion_recorte:
+                duracion = self.duracion_recorte
+            if nombre == "Merger":
+                self._comprobar_espacio_union(info)
+            with self._candado:
+                self.postprocesador = nombre
+                self.duracion = duracion
+            self._emitir(
+                {
+                    "status": "postprocessing",
+                    "postprocessor": nombre,
+                    "fase": "inicio",
+                    "duracion": duracion,
+                }
+            )
+        elif tipo == "finished":
+            with self._candado:
+                self.postprocesador = None
+                self.duracion = None
+            self._emitir(
+                {
+                    "status": "postprocessing",
+                    "postprocessor": nombre,
+                    "fase": "fin",
+                }
+            )
+
+    def procesar_bloque_ffmpeg(self, bloque: dict) -> None:
+        """Convierte un bloque ``key=value`` de ``ffmpeg -progress`` en estado."""
+        if self.cancelado():
+            return
+        salida = _segundos_ffmpeg(bloque)
+        velocidad = _velocidad_ffmpeg(bloque.get("speed"))
+        with self._candado:
+            nombre = self.postprocesador or ""
+            duracion = self.duracion
+        estado: dict = {
+            "status": "postprocessing",
+            "postprocessor": nombre,
+            "fase": "progreso",
+            "out_time": salida,
+        }
+        if velocidad is not None:
+            estado["speed"] = velocidad
+        if salida is not None and duracion:
+            estado["duracion"] = duracion
+            estado["percent"] = max(0.0, min(100.0, salida * 100.0 / duracion))
+            if velocidad:
+                estado["eta"] = max(0.0, (duracion - salida) / velocidad)
+        self._emitir(estado)
+
+
+def _es_orden_ffmpeg(cmd: object) -> bool:
+    try:
+        nombre = Path(str(cmd[0])).name.lower()  # type: ignore[index]
+    except (TypeError, IndexError, KeyError):
+        return False
+    return nombre.startswith("ffmpeg")
+
+
+def _terminar_proceso(proceso) -> None:
+    try:
+        proceso.kill()
+    except OSError:
+        pass
+    try:
+        proceso.wait(timeout=5)
+    except Exception:
+        pass
+
+
+def _cerrar_tuberias(proceso) -> None:
+    for flujo in (proceso.stdin, proceso.stdout, proceso.stderr):
+        try:
+            if flujo is not None:
+                flujo.close()
+        except OSError:
+            pass
+
+
+def _borrar_salida_incompleta(cmd: list) -> None:
+    """Elimina el archivo a medio escribir cuando se cancela FFmpeg."""
+    if not cmd:
+        return
+    try:
+        salida = Path(str(cmd[-1]))
+        if salida.is_file():
+            salida.unlink()
+    except OSError:
+        pass
+
+
+def _ejecutar_ffmpeg_con_progreso(
+    popen_original,
+    cmd: list,
+    seguimiento: _SeguimientoFFmpeg,
+    *,
+    timeout: float | None = None,
+    **kwargs,
+) -> tuple[str, str, int]:
+    """Ejecuta FFmpeg como yt-dlp pero leyendo ``-progress pipe:1``.
+
+    Permite mostrar el avance real del posprocesado y matar el proceso si el
+    usuario cancela. Devuelve ``(stdout, stderr, returncode)`` igual que
+    ``Popen.run``.
+    """
+    comando = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    proceso = popen_original(comando, **kwargs)
+    if proceso.stdin is not None:
+        try:
+            proceso.stdin.close()
+        except OSError:
+            pass
+    salida_lineas: list[str] = []
+    error_lineas: list[str] = []
+
+    def a_texto(dato) -> str:
+        if isinstance(dato, bytes):
+            return dato.decode("utf-8", "replace")
+        return str(dato)
+
+    def leer_salida() -> None:
+        bloque: dict = {}
+        try:
+            for linea in proceso.stdout:
+                texto = a_texto(linea)
+                salida_lineas.append(texto)
+                limpia = texto.strip()
+                if "=" not in limpia:
+                    continue
+                clave, valor = limpia.split("=", 1)
+                clave = clave.strip()
+                bloque[clave] = valor.strip()
+                if clave == "progress":
+                    seguimiento.procesar_bloque_ffmpeg(bloque)
+                    bloque = {}
+        except (OSError, ValueError):
+            pass
+
+    def leer_error() -> None:
+        try:
+            for linea in proceso.stderr:
+                error_lineas.append(a_texto(linea))
+        except (OSError, ValueError):
+            pass
+
+    hilos: list[threading.Thread] = []
+    if proceso.stdout is not None:
+        hilo = threading.Thread(target=leer_salida, daemon=True)
+        hilo.start()
+        hilos.append(hilo)
+    if proceso.stderr is not None:
+        hilo = threading.Thread(target=leer_error, daemon=True)
+        hilo.start()
+        hilos.append(hilo)
+
+    inicio = time.monotonic()
+    cancelada = False
+    while True:
+        if seguimiento.cancelado():
+            cancelada = True
+            _terminar_proceso(proceso)
+            break
+        try:
+            proceso.wait(timeout=0.1)
+            break
+        except subprocess.TimeoutExpired:
+            if timeout is not None and time.monotonic() - inicio >= timeout:
+                _terminar_proceso(proceso)
+                for hilo in hilos:
+                    hilo.join(timeout=1)
+                _cerrar_tuberias(proceso)
+                raise subprocess.TimeoutExpired(comando, timeout)
+    for hilo in hilos:
+        hilo.join(timeout=2)
+    _cerrar_tuberias(proceso)
+    if cancelada:
+        _borrar_salida_incompleta(cmd)
+        raise DescargaCancelada("Descarga cancelada por el usuario.")
+    return "".join(salida_lineas), "".join(error_lineas), proceso.returncode
+
+
+def _crear_popen_instrumentado(popen_original, seguimiento: _SeguimientoFFmpeg):
+    """Devuelve un sustituto de ``Popen`` que instrumenta solo a FFmpeg."""
+
+    class PopenInstrumentado:
+        @classmethod
+        def run(cls, cmd, *args, timeout=None, input=None, **kwargs):
+            if (
+                input is not None
+                or not isinstance(cmd, (list, tuple))
+                or not _es_orden_ffmpeg(cmd)
+            ):
+                return popen_original.run(
+                    cmd, *args, timeout=timeout, input=input, **kwargs
+                )
+            return _ejecutar_ffmpeg_con_progreso(
+                popen_original, list(cmd), seguimiento, timeout=timeout, **kwargs
+            )
+
+    return PopenInstrumentado
+
+
+@contextmanager
+def _instrumentar_ffmpeg(seguimiento: _SeguimientoFFmpeg):
+    """Sustituye temporalmente el ``Popen`` de los posprocesadores de yt-dlp.
+
+    Si yt-dlp cambia su estructura interna, se continúa sin instrumentación
+    (la descarga funciona igual, solo sin progreso del posprocesado).
+    """
+    try:
+        from yt_dlp.postprocessor import ffmpeg as modulo_ffmpeg
+    except Exception:
+        yield
+        return
+    original = getattr(modulo_ffmpeg, "Popen", None)
+    if original is None or not hasattr(original, "run"):
+        yield
+        return
+    with _CANDADO_FFMPEG:
+        modulo_ffmpeg.Popen = _crear_popen_instrumentado(original, seguimiento)
+        try:
+            yield
+        finally:
+            modulo_ffmpeg.Popen = original
+
+
+class _VigilanteEspacio:
+    """Aborta la descarga si el disco se queda sin espacio durante la transferencia."""
+
+    def __init__(self, intervalo: float = _INTERVALO_ESPACIO) -> None:
+        self.intervalo = intervalo
+        self._ultimo = 0.0
+
+    def __call__(self, estado: dict) -> None:
+        if estado.get("status") != "downloading":
+            return
+        ahora = time.monotonic()
+        if self._ultimo and ahora - self._ultimo < self.intervalo:
+            return
+        self._ultimo = ahora
+        total = estado.get("total_bytes") or estado.get("total_bytes_estimate")
+        hecho = estado.get("downloaded_bytes") or 0
+        if not total:
+            return
+        restante = max(0.0, float(total) - float(hecho))
+        ruta = estado.get("tmpfilename") or estado.get("filename")
+        if not ruta:
+            return
+        carpeta = Path(ruta).parent
+        try:
+            libre = shutil.disk_usage(carpeta).free
+        except OSError:
+            return
+        if libre < restante + MARGEN_ESPACIO:
+            raise EspacioInsuficiente(
+                "No hay espacio suficiente en disco para completar la descarga: "
+                f"faltan ~{_formatear_tamano(restante)} y quedan "
+                f"{_formatear_tamano(libre)} libres en {carpeta}."
+            )
+
+
+# --------------------------------------------------------------------------
+# Estimación del tamaño de descarga (a partir de los formatos de yt-dlp)
+# --------------------------------------------------------------------------
+def _tamano_formato(formato: dict, duracion: float | None) -> float | None:
+    tamano = formato.get("filesize") or formato.get("filesize_approx")
+    if tamano:
+        return float(tamano)
+    if duracion:
+        tasa = formato.get("tbr") or formato.get("abr")
+        if tasa:
+            return float(tasa) * 1000.0 / 8.0 * float(duracion)
+    return None
+
+
+def _estimar_video(
+    formatos: list[dict], altura: int | None, duracion: float | None
+) -> float | None:
+    """Bytes aproximados de la mejor combinación de video + audio a ``altura``."""
+    video_solo: list[dict] = []
+    progresivos: list[dict] = []
+    for formato in formatos:
+        vcodec = formato.get("vcodec")
+        acodec = formato.get("acodec")
+        if vcodec in (None, "none"):
+            continue
+        alto = formato.get("height")
+        if altura is not None and (
+            not isinstance(alto, (int, float)) or alto > altura
+        ):
+            continue
+        if acodec in (None, "none"):
+            video_solo.append(formato)
+        else:
+            progresivos.append(formato)
+
+    if video_solo:
+        avc = [f for f in video_solo if str(f.get("vcodec") or "").startswith("avc1")]
+        grupo = avc or video_solo
+        video = max(
+            grupo, key=lambda f: (f.get("height") or 0, f.get("tbr") or 0)
+        )
+        tamano_video = _tamano_formato(video, duracion)
+        if tamano_video is None:
+            return None
+        audios = [
+            f
+            for f in formatos
+            if f.get("acodec") not in (None, "none")
+            and f.get("vcodec") in (None, "none")
+        ]
+        tamano_audio = 0.0
+        if audios:
+            mp4a = [f for f in audios if str(f.get("acodec") or "").startswith("mp4a")]
+            audio = max(
+                mp4a or audios,
+                key=lambda f: (f.get("tbr") or f.get("abr") or 0),
+            )
+            tamano_audio = _tamano_formato(audio, duracion)
+            if tamano_audio is None and duracion:
+                tamano_audio = float(duracion) * 16_000.0  # ~128 kbps
+        return tamano_video + tamano_audio
+
+    if progresivos:
+        video = max(
+            progresivos,
+            key=lambda f: (
+                str(f.get("vcodec") or "").startswith("avc1"),
+                str(f.get("acodec") or "").startswith("mp4a"),
+                f.get("height") or 0,
+                f.get("tbr") or 0,
+            ),
+        )
+        return _tamano_formato(video, duracion)
+    return None
+
+
+def _estimar_audio(formatos: list[dict], duracion: float | None) -> float | None:
+    """Bytes aproximados del mejor audio solo (o del progresivo más liviano)."""
+    audios = [
+        f
+        for f in formatos
+        if f.get("acodec") not in (None, "none")
+        and f.get("vcodec") in (None, "none")
+    ]
+    if audios:
+        mp4a = [f for f in audios if str(f.get("acodec") or "").startswith("mp4a")]
+        audio = max(
+            mp4a or audios, key=lambda f: (f.get("tbr") or f.get("abr") or 0)
+        )
+        tamano = _tamano_formato(audio, duracion)
+        if tamano is None and duracion:
+            tamano = float(duracion) * 16_000.0  # ~128 kbps
+        return tamano
+    progresivos = [
+        f
+        for f in formatos
+        if f.get("vcodec") not in (None, "none")
+        and f.get("acodec") not in (None, "none")
+    ]
+    if progresivos:
+        video = min(progresivos, key=lambda f: (f.get("tbr") or 0))
+        return _tamano_formato(video, duracion)
+    return None
+
+
+def estimar_tamanos(info: dict) -> dict:
+    """Estima bytes por calidad de video (``360``…``best``) y ``audio``.
+
+    Usa ``filesize``/``filesize_approx`` y, si faltan, ``tbr`` × duración.
+    Devuelve ``None`` en las claves que no se puedan estimar.
+    """
+    formatos = info.get("formats") or []
+    if not isinstance(formatos, list):
+        return {}
+    duracion = info.get("duration")
+    if not isinstance(duracion, (int, float)) or duracion <= 0:
+        duracion = None
+    resultado: dict = {}
+    for calidad, altura in ALTURAS.items():
+        resultado[calidad] = _estimar_video(formatos, altura, duracion)
+    resultado["best"] = _estimar_video(formatos, None, duracion)
+    resultado["audio"] = _estimar_audio(formatos, duracion)
+    return {
+        clave: int(valor) if valor is not None else None
+        for clave, valor in resultado.items()
+    }
+
+
+def estimar_tamano_descarga(
+    info: dict,
+    formato: str = "video",
+    calidad: str = "1080",
+    formato_audio: str = "mp3",
+    bitrate_audio: str = "192",
+    recorte: tuple[str, str] | None = None,
+) -> int | None:
+    """Bytes aproximados del archivo final para la descarga configurada."""
+    if formato == "subtitulos":
+        return None
+    duracion_original = info.get("duracion")
+    if not isinstance(duracion_original, (int, float)) or duracion_original <= 0:
+        duracion_original = None
+    duracion = duracion_original
+    factor = 1.0
+    if recorte is not None:
+        try:
+            tramo = _segundos(recorte[1]) - _segundos(recorte[0])
+        except ValueError:
+            tramo = 0
+        if tramo > 0:
+            duracion = float(tramo)
+            if duracion_original:
+                factor = min(1.0, tramo / duracion_original)
+
+    if formato == "audio":
+        if not duracion:
+            return None
+        if formato_audio == "wav":
+            return int(duracion * 44100 * 2 * 2)  # PCM 16 bits estéreo
+        try:
+            kbps = float(bitrate_audio)
+        except (TypeError, ValueError):
+            kbps = 192.0
+        return int(duracion * kbps * 1000.0 / 8.0)
+
+    tamanos = info.get("tamanos") or {}
+    clave = calidad if calidad in tamanos else "best"
+    base = tamanos.get(clave)
+    if base is None:
+        return None
+    return int(base * factor)
 
 
 _TIEMPO_SUBTITULO = re.compile(
@@ -406,6 +963,8 @@ def _clasificar_error(mensaje: str) -> ErrorDescarga:
 
     if "cancelada" in texto:
         return DescargaCancelada("Descarga cancelada por el usuario.")
+    if "no hay espacio suficiente" in texto:
+        return EspacioInsuficiente(mensaje)
     if "ffmpeg" in texto or "ffprobe" in texto:
         return FFmpegAusente(
             "FFmpeg no está disponible o es demasiado antiguo. "
@@ -672,15 +1231,39 @@ def descargar(
     if ffmpeg_local is not None:
         opciones["ffmpeg_location"] = str(ffmpeg_local)
 
+    duracion_recorte = None
+    if recorte is not None:
+        try:
+            duracion_recorte = float(
+                max(0, _segundos(recorte[1]) - _segundos(recorte[0]))
+            )
+        except ValueError:
+            duracion_recorte = None
+    seguimiento = _SeguimientoFFmpeg(
+        al_progreso=_crear_hook_progreso(al_progreso),
+        cancelacion=cancelacion,
+        duracion_recorte=duracion_recorte,
+    )
+
+    def preparar(opts: dict) -> dict:
+        if al_progreso is not None or cancelacion is not None:
+            opts["postprocessor_hooks"] = [seguimiento.al_postprocesar]
+        # Se añade al final para que el estado de progreso normal ya se haya enviado.
+        opts.setdefault("progress_hooks", []).append(_VigilanteEspacio())
+        return opts
+
+    preparar(opciones)
+
     def extraer(opts: dict) -> tuple[dict, Path | None, Path]:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            if info is None:
-                raise ErrorDescarga("yt-dlp no devolvió información del video.")
-            if "entries" in info:  # lista: tomamos el primer elemento
-                info = next(iter(info["entries"]))
-            ruta = _ruta_final(ydl, info)
-            base = Path(ydl.prepare_filename(info)).with_suffix("")
+        with _instrumentar_ffmpeg(seguimiento):
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                if info is None:
+                    raise ErrorDescarga("yt-dlp no devolvió información del video.")
+                if "entries" in info:  # lista: tomamos el primer elemento
+                    info = next(iter(info["entries"]))
+                ruta = _ruta_final(ydl, info)
+                base = Path(ydl.prepare_filename(info)).with_suffix("")
         return info, ruta, base
 
     try:
@@ -718,11 +1301,12 @@ def descargar(
             )
             if ffmpeg_local is not None:
                 opciones_sin_subs["ffmpeg_location"] = str(ffmpeg_local)
+            preparar(opciones_sin_subs)
             try:
                 info, ruta, base = extraer(opciones_sin_subs)
             except DownloadError as exc2:
                 raise _clasificar_error(str(exc2)) from exc2
-    except DescargaCancelada:
+    except (DescargaCancelada, EspacioInsuficiente):
         raise
 
     ruta_subtitulos: Path | None = None
@@ -823,6 +1407,7 @@ def obtener_info(url: str) -> dict:
         "duracion": info.get("duration"),
         "subtitulos": subtitulos,
         "automaticos": automaticos,
+        "tamanos": estimar_tamanos(info),
     }
 
 

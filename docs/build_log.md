@@ -370,3 +370,55 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
 - Compilación local de prueba (sin publicar en ese momento): PyInstaller código 0; Inno Setup 6.7.4 código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.676.657 bytes**, SHA-256 `74c1ede7dd0d132d66502b4be2174c867ca60b6c3412ce26b0bc6b9a3b38bf99`.
 - Prueba aislada del instalador: instalación silenciosa código 0; plantilla con `"subtitulos": false`; `bin/ffmpeg.exe` presente; ventana `Descargador de video 0.2.1`; desinstalación código 0; carpeta temporal eliminada; datos reales intactos.
 - Publicación: commit en `main`, push a `origin` y Release `v0.2.1` con el instalador adjunto y las instrucciones de actualización.
+
+## Rama de prueba — Comprobación de actualizaciones
+
+- **Fecha:** 2026-12-21.
+- **Rama:** `prueba/actualizaciones` (creada desde `main`; sin push ni merge).
+- **Objetivo:** que quienes ya descargaron e instalaron la app reciban un aviso cuando se publique una versión nueva, sin dejar de funcionar si no hay Internet.
+
+### Implementación
+
+- `app/actualizaciones.py`:
+  - Consulta `https://api.github.com/repos/simondiaz-marketing/descargador-video/releases/latest` por HTTPS (solo salida, sin sockets de escucha).
+  - Compara versiones numéricas (`v0.3.0 > 0.2.1`) y extrae la página de la Release, las notas y el enlace del asset `DescargadorVideo-Setup.exe` si existe.
+  - Devuelve un resultado controlado (`disponible`, `actualizada` o `error`) ante falta de red, límite de peticiones, HTTP 404 u otros errores.
+- La consulta se identifica con el `User-Agent` genérico `DescargadorVideo`, sin la versión instalada ni datos del equipo.
+- No guarda ningún archivo de estado: la comprobación ocurre en cada arranque (si está activada).
+- `app/config.py` y `config.example.json`: nuevo ajuste booleano `buscar_actualizaciones`, activado por defecto.
+- `app/ui.py`:
+  - Comprobación automática al iniciar (tras 1,5 s) en un hilo aparte; el resultado llega por la cola existente.
+  - Menú **⋮**: versión instalada, **Buscar actualizaciones…** y casilla **Avisar de versiones nuevas al iniciar**.
+  - Si hay versión nueva muestra las novedades y, solo si el usuario acepta, abre la página de la Release en el navegador. No descarga ni ejecuta el instalador automáticamente.
+- `installer/DescargadorVideo.iss`: `CloseApplications=yes` y `RestartApplications=yes` para cerrar la app abierta durante una actualización y reabrirla al terminar.
+- `README.md`: sección de actualización, privacidad de la consulta y qué ve GitHub.
+- `tests/test_actualizaciones.py`: comparación de versiones, lectura de la Release, errores sin red/HTTP/JSON, desactivación de aviso y diálogo de la interfaz con dobles de prueba.
+
+### Verificación
+
+- `python -m pytest -q -p no:cacheprovider`: **159 pruebas superadas** (sin red real).
+- Sin compilar ni publicar en esta rama. Antes de llevarlo a `main`: subir `APP_VERSION` (y `MyAppVersion`), reconstruir `dist/` y el instalador, publicar la Release con `DescargadorVideo-Setup.exe` y su SHA-256, y documentar si se quiere además actualización desatendida del instalador.
+
+## Versión 0.3.0 — Videos largos: progreso/cancelación de FFmpeg y espacio en disco
+
+- **Fecha:** 2026-12-23.
+- **Rama:** `prueba/actualizaciones` (cambios locales; sin push ni Release todavía).
+- `app/downloader.py`:
+  - Instrumentación del `Popen` de los posprocesadores de yt-dlp para añadir `-progress pipe:1 -nostats` a FFmpeg y leer el avance real (porcentaje, tiempo procesado, velocidad y ETA). Si yt-dlp cambia su estructura interna, se continúa sin instrumentación.
+  - Cancelación durante el posprocesado: si el evento de cancelación se activa, se mata FFmpeg, se elimina la salida parcial y se lanza `DescargaCancelada`.
+  - Nuevos estados `status="postprocessing"` con `fase` `inicio`/`progreso`/`fin` enviados por `al_progreso`.
+  - `EspacioInsuficiente` (subclase de `ErrorDescarga`): vigilancia del disco durante la descarga (máx. una consulta por segundo) y comprobación antes de unir video y audio con FFmpeg.
+  - Estimación de tamaño: `estimar_tamanos` (por calidad de video y audio desde los formatos de yt-dlp) y `estimar_tamano_descarga` (video, audio MP3/M4A/OPUS/WAV y recorte). `obtener_info` devuelve la clave `tamanos`.
+- `app/ui.py`:
+  - La barra y el estado muestran el posprocesado de FFmpeg en español (`etiqueta_postprocesador`) con porcentaje, tiempo, velocidad y tiempo restante.
+  - El evento `finished` de cada pista ya no pone la barra al 100 % antes de tiempo.
+  - Antes de descargar se compara el tamaño estimado (×2 por el espacio temporal de FFmpeg) con el espacio libre y se pide confirmación si no alcanza; se mantiene el aviso de < 200 MB cuando no hay estimación.
+- `README.md`: documentados el progreso/cancelación del posprocesado y la comprobación de espacio; versión actual `0.3.0`.
+- Versión `0.3.0` en `app/config.py`, `app/__init__.py`, `installer/DescargadorVideo.iss` y `README.md`.
+- Pruebas: `tests/test_posprocesado.py` (nuevo) y ajuste de `tests/test_downloader.py` para la clave `tamanos`.
+- `python -m pytest -q -p no:cacheprovider`: **180 pruebas superadas** (sin red real).
+- Verificación con FFmpeg real: unión con `FFmpegMergerPP` de yt-dlp con eventos `inicio → progreso → fin`; cancelación a mitad mata el proceso y borra la salida parcial.
+- PyInstaller (`pyinstaller --noconfirm --clean DescargadorVideo.spec`): código 0; `dist/DescargadorVideo/DescargadorVideo.exe` de **11.126.872 bytes**, SHA-256 `ea7f3f1b37950e0c5ac83d6e38717053d5a74e827c4ff85900c13a71bbcfe082`; incluye `bin/ffmpeg.exe`, `bin/ffprobe.exe`, `licenses/`, `LICENSE` y `THIRD_PARTY_NOTICES.md`.
+- Inno Setup 6: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.704.421 bytes**, versión `0.3.0.0`, SHA-256 `b34ddfab9add8e8fa214cd934cbb2293bddc974b4773bc713d49f5273be9afbb`.
+- Prueba aislada del instalador: instalación silenciosa código 0 en carpeta temporal; ventana `Descargador de video 0.3.0` con `APPDATA`, `USERPROFILE` y `LOCALAPPDATA` redirigidos; desinstalación silenciosa código 0; carpeta temporal eliminada; datos reales intactos.
+- **Pendiente:** publicar la Release en GitHub con el instalador y su SHA-256 cuando el usuario lo indique.

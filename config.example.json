@@ -18,5 +18,6 @@
   "cookies": "ninguno",
   "audio_format": "mp3",
   "audio_bitrate": "192",
-  "terminos_aceptados": false
+  "terminos_aceptados": false,
+  "buscar_actualizaciones": true
 }

@@ -7,7 +7,7 @@
 ;   installer\Output\DescargadorVideo-Setup.exe
 
 #define MyAppName "Descargador de video"
-#define MyAppVersion "0.2.1"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "Descargador de video"
 #define MyAppExeName "DescargadorVideo.exe"
 #define MyAppId "{{02781077-03CB-46AF-AFF3-24E6A53D0E89}}"
@@ -36,12 +36,18 @@ LicenseFile=..\TERMS_OF_USE.txt
 Compression=lzma2
 SolidCompression=yes
 
+; Actualizaciones: al ejecutar un instalador nuevo encima de una instalación
+; existente, Inno Setup usa Restart Manager para cerrar la app si está abierta
+; y la vuelve a abrir al terminar (si no se instaló en modo silencioso).
+CloseApplications=yes
+RestartApplications=yes
+
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
-; Componente opcional Whisper
+; Componente opcional Whisper (marcado por defecto; se puede desmarcar).
 [Components]
-name: "whisper"; description: "Soporte de transcripción con Whisper (faster-whisper, CTranslate2, av y modelos de voz). Si la desmarcáis, la instalación será más rápida y la app no tendrá las bibliotecas de IA."; flags: default
+Name: "whisper"; Description: "Soporte de transcripción con Whisper (faster-whisper, CTranslate2, av y modelos de voz). Si la desmarcáis, la instalación será más rápida y la app no tendrá las bibliotecas de IA."
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -57,25 +63,29 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
-; Si el usuario NO marca "whisper", se borran después de la instalación las
+; Si el usuario NO marca "whisper", se borran al terminar la instalación las
 ; carpetas de las bibliotecas de IA para dejar la app más ligera.
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\_internal\faster_whisper"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\faster_whisper-1.2.1.dist-info"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\ctranslate2"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\ctranslate2-4.9.5.dist-info"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\av"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\av-18.0.0.dist-info"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\av.libs"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\huggingface_hub"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\huggingface_hub-2.8.0.dist-info"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\hf_xet"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\onnxruntime"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\tokenizers"; Check: WhisperNoSeleccionado
-Type: filesandordirs; Name: "{app}\_internal\tokenizers-0.23.3.dist-info"; Check: WhisperNoSeleccionado
-
+; (InstallDelete se ejecuta antes de copiar los archivos, por eso se usa Code.)
 [Code]
-function WhisperNoSeleccionado(): Boolean;
+procedure EliminarWhisper();
 begin
-  Result := not IsComponentSelected('whisper');
+  DelTree(ExpandConstant('{app}\_internal\faster_whisper'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\faster_whisper-1.2.1.dist-info'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\ctranslate2'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\ctranslate2-4.9.5.dist-info'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\av'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\av-18.0.0.dist-info'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\av.libs'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\huggingface_hub'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\huggingface_hub-2.8.0.dist-info'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\hf_xet'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\onnxruntime'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\tokenizers'), True, True, True);
+  DelTree(ExpandConstant('{app}\_internal\tokenizers-0.23.3.dist-info'), True, True, True);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and (not IsComponentSelected('whisper')) then
+    EliminarWhisper();
 end;

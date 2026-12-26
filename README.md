@@ -4,7 +4,7 @@ Aplicación de escritorio local (Python + Tkinter) para descargar video o audio
 desde YouTube y otros sitios compatibles con [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 No abre puertos ni servidores: todo se ejecuta en tu equipo.
 
-Versión actual: **0.2.1**.
+Versión actual: **0.3.0**.
 
 ## Instalación en Windows (instalador)
 
@@ -32,8 +32,27 @@ archivos del programa y conserva tus ajustes en `%APPDATA%\DescargadorVideo`,
 tu historial y tus descargas. La versión nueva aparece en el título de la
 ventana y en **Configuración → Aplicaciones**.
 
-La aplicación no comprueba automáticamente si hay actualizaciones: para obtener
-una versión nueva hay que descargarla desde la sección **Releases**.
+La aplicación avisa cuando hay una versión nueva publicada en la sección
+**Releases** de GitHub:
+
+- **Comprobación automática:** al iniciar consulta la última Release.
+  Está activada por defecto y se puede desactivar en el menú
+  **⋮ → Avisar de versiones nuevas al iniciar** o poniendo
+  `"buscar_actualizaciones": false` en `config.json`.
+- **Comprobación manual:** **⋮ → Buscar actualizaciones…**.
+- Si hay una versión más reciente, la app muestra un aviso con las novedades y
+  ofrece **abrir la página de la Release** para descargar el instalador. No
+  descarga ni ejecuta nada por sí sola.
+- La consulta solo lee la API pública de GitHub
+  (`https://api.github.com/repos/simondiaz-marketing/descargador-video/releases/latest`).
+  La petición se identifica solo como `DescargadorVideo`, sin la versión
+  instalada ni identificadores del equipo. Como en cualquier petición web,
+  GitHub ve la IP pública del usuario y la fecha de la consulta; la app no
+  envía ajustes, historial, URLs descargadas ni datos personales, y el
+  desarrollador no recibe esa información.
+- Si no hay conexión o GitHub no responde, la comprobación automática falla en
+  silencio y la app sigue funcionando. La comprobación no guarda ningún archivo
+  de estado.
 
 ### Aviso de SmartScreen y antivirus
 
@@ -112,6 +131,7 @@ python main.py
 
 ```text
 main.py                        Punto de entrada
+app/actualizaciones.py         Aviso de nuevas Releases en GitHub (solo consulta)
 app/config.py                  Rutas, ajustes por defecto y persistencia
 app/downloader.py              Lógica de descarga (yt-dlp y FFmpeg)
 app/historial.py               Historial persistente
@@ -146,7 +166,13 @@ Además del formulario (URL con botón **Pegar**, vista previa con título, cana
 duración y subtítulos disponibles, píldoras de formato, calidad, audio y
 subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
 
-- **Descargar** inicia una descarga directa; **Cancelar** la detiene.
+- **Descargar** inicia una descarga directa; **Cancelar** la detiene, incluso
+  durante el posprocesado con FFmpeg (unión de video y audio, conversión a
+  audio, metadatos…), que se corta y elimina el archivo temporal a medias.
+- Durante el posprocesado la barra muestra el avance real de FFmpeg
+  (porcentaje, tiempo procesado, velocidad y tiempo restante), calculado sobre
+  la duración del video o del tramo recortado.
+
 - **Añadir a la cola** encola la URL para descargarla después; la pestaña
   **Cola** permite quitar, reintentar o vaciar los elementos y se procesan en
   serie, uno detrás de otro.
@@ -182,6 +208,12 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
     miembros o con restricción de edad. La app reutiliza la sesión ya iniciada
     en Chrome, Edge o Firefox (no pide contraseñas ni guarda tus cookies).
     Déjalo en «ninguno» para videos públicos; si falla, cierra ese navegador.
+- Antes de descargar se estima el tamaño del archivo (video, audio o recorte)
+  a partir de los formatos del sitio y se compara con el espacio libre; si no
+  alcanza para el archivo más el espacio temporal que necesita FFmpeg, se pide
+  confirmación. Si el disco se llena durante la descarga o justo antes de unir
+  video y audio, la descarga se detiene con un error claro en lugar de fallar a
+  medias.
 - Si queda poco espacio libre (< 200 MB) se pide confirmación antes de bajar.
 - Los errores se guardan con traza en `errores.log` (se rota a
   `errores.log.old` al superar 1 MB).
