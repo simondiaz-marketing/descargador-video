@@ -4,7 +4,7 @@ Aplicación de escritorio local (Python + Tkinter) para descargar video o audio
 desde YouTube y otros sitios compatibles con [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 No abre puertos ni servidores: todo se ejecuta en tu equipo.
 
-Versión actual: **0.3.0**.
+Versión actual: **0.3.1**.
 
 ## Instalación en Windows (instalador)
 
@@ -198,13 +198,26 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
   - **Transcribir el audio con Whisper si no hay subtítulos**: activado por
     defecto; se puede desactivar o cambiar el modelo.
   - **Incrustar subtítulos** en el video (cuando hay subtítulos disponibles).
-  - **Incrustar portada (miniatura)** en el MP4/audio.
-  - **Guardar miniatura como imagen** (JPG/PNG/WebP) en la carpeta de descarga.
-  - **Metadatos** (título, artista, etc.).
-  - **Playlist completa** (por defecto solo se descarga el video de la URL).
+  - **Incrustar portada (miniatura)** en el video MP4. Si no se marca también
+    «Guardar miniatura», la imagen temporal se borra tras incrustarla.
+  - **Guardar miniatura como imagen (PNG)** en la carpeta de descarga. Si el
+    sitio sirve la miniatura con otra extensión (por ejemplo `.image` en
+    TikTok o `.webp` en YouTube), se convierte a un PNG real con FFmpeg. Se
+    puede combinar con «Incrustar portada» para conservar el PNG y usarlo como
+    carátula.
+  - **Metadatos** (título, artista, fecha, comentario, género y descripción)
+    en video y audio (MP3, M4A, OPUS y WAV).
+  - **Playlist completa**: por defecto solo se descarga el primer video, tanto
+    en URLs de video con lista (`watch?v=…&list=…`) como en URLs de lista
+    (`playlist?list=…`). Al marcarla se descargan todos los elementos de la
+    lista en la carpeta de destino.
   - **Recortar**: casilla + **línea temporal** que se precarga con la duración
     real del video al pegar la URL; arrastra los dos tiradores para elegir
-    inicio y fin (los campos `mm:ss` / `hh:mm:ss` se actualizan solos).
+    inicio y fin (los campos `mm:ss` / `hh:mm:ss` se actualizan solos). El
+    inicio debe ser anterior al final y al final del video; si el fin supera
+    la duración, el corte termina en el final del video. Si la duración se
+    conoce, la app avisa antes de descargar cuando el inicio es igual o
+    posterior al final. El recorte se aplica a video y audio.
   - **Cookies del navegador**: solo hace falta para videos privados, de
     miembros o con restricción de edad. La app reutiliza la sesión ya iniciada
     en Chrome, Edge o Firefox (no pide contraseñas ni guarda tus cookies).
@@ -217,7 +230,10 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
   medias.
 - Si queda poco espacio libre (< 200 MB) se pide confirmación antes de bajar.
 - Los errores se guardan con traza en `errores.log` (se rota a
-  `errores.log.old` al superar 1 MB).
+  `errores.log.old` al superar 1 MB). Si FFmpeg falla al procesar el archivo
+  (por ejemplo, un recorte fuera de la duración), se muestra un error de
+  procesado; el aviso de «FFmpeg no está disponible» queda reservado para
+  cuando realmente falta el binario.
 
 ## Reproducción de los videos descargados
 

@@ -7,7 +7,7 @@
 ;   installer\Output\DescargadorVideo-Setup.exe
 
 #define MyAppName "Descargador de video"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.3.1"
 #define MyAppPublisher "Descargador de video"
 #define MyAppExeName "DescargadorVideo.exe"
 #define MyAppId "{{02781077-03CB-46AF-AFF3-24E6A53D0E89}}"

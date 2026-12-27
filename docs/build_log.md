@@ -458,3 +458,46 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
 - Inno Setup 6.7.4: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **148.448.337 bytes**, SHA-256 `2eb6ddb0d7ea21ddda93f0d4d9dbfd28bf497ac515a753051852b99775bdc5c9`.
 - Prueba aislada repetida con el instalador final: instalación con Whisper código 0 (ejecutable, desinstalador, FFmpeg 9.1, FFprobe, términos, licencias y `faster_whisper` presentes); ventana `Descargador de video 0.3.0` con entorno redirigido y sin datos en la carpeta de instalación; desinstalación código 0; instalación sin Whisper código 0 con bibliotecas de IA eliminadas; temporal eliminada.
 - **Pendiente:** push a `origin` y publicación de la Release `v0.3.0` con el instalador y su SHA-256, a la espera de confirmación del usuario.
+
+## Versión 0.3.0 — Correcciones de opciones avanzadas y recompilación
+
+- **Fecha:** 2026-12-26.
+- **Correcciones verificadas con descargas reales:**
+  - `app/downloader.py`: con la casilla «Descargar la lista de reproducción completa» desmarcada (`noplaylist=True`) se añade `playlist_items="1"`, porque yt-dlp ignora `noplaylist` en URLs `playlist?list=…` y descargaba la lista entera. Ahora descarga solo el primer video.
+  - `app/downloader.py`: `_clasificar_error` distingue «FFmpeg no instalado» de «FFmpeg falló al procesar» (`ffmpeg exited with code…`), que antes se reportaba como falta de FFmpeg (p. ej. recorte que empieza después del final del video).
+  - `app/ui.py`: si se conoce la duración, avisa antes de descargar cuando el inicio del recorte es igual o posterior al final del video.
+  - `tests/test_downloader.py`: pruebas nuevas para `playlist_items` y la clasificación del error de FFmpeg. Suite completa: **193 pruebas superadas**.
+- PyInstaller (`pyinstaller --noconfirm --clean DescargadorVideo.spec`): código 0; `dist/DescargadorVideo/` ≈511 MB; `DescargadorVideo.exe` de **20.619.836 bytes**; incluye `bin/ffmpeg.exe` y `bin/ffprobe.exe` 9.1, `licenses/`, `TERMS_OF_USE.txt` y bibliotecas de Whisper.
+- Inno Setup 6.7.4: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **148.441.777 bytes** (≈141,6 MiB), SHA-256 `5cf5ca54e52626f75579987a8a8d01515d9a4a490e4a52b0cab24a0ee727fd5f`.
+- Prueba aislada (carpeta temporal `opencode/prueba-instalador-avanzadas`, entorno de usuario redirigido):
+  - Instalación silenciosa con Whisper por defecto: código 0; presentes ejecutable, desinstalador, `bin/ffmpeg.exe` (9.1), `bin/ffprobe.exe` (9.1), `TERMS_OF_USE.txt`, `licenses/` y `_internal/faster_whisper`.
+  - Arranque de la app instalada: proceso activo y ventana visible «Condiciones de uso» (perfil nuevo); carpeta `roaming\DescargadorVideo` creada solo en el entorno temporal; ningún dato en la carpeta de instalación.
+  - Comprobado que el ejecutable instalado contiene el código nuevo (`playlist_items`, `ffmpeg exited with code`, aviso de recorte en `app.ui`).
+  - Desinstalación silenciosa: código 0; carpeta de instalación eliminada; carpeta temporal borrada; datos reales del usuario intactos; sin accesos directos.
+- **Pendiente:** confirmar con el usuario commit/push y publicación de la Release con el instalador y su SHA-256.
+
+## Versión 0.3.0 — Miniatura guardada como PNG
+
+- **Fecha:** 2026-12-26.
+- **Problema:** en TikTok la URL de la miniatura acaba en `.image`; yt-dlp guardaba el archivo con extensión `.image` (aunque su contenido era JPEG).
+- **Cambios:**
+  - `app/downloader.py`: con «Guardar miniatura como imagen» se añade el posprocesador `FFmpegThumbnailsConvertor` (`format: "png"`, `when: "before_dl"`) antes de incrustar la portada; la miniatura se guarda siempre como `.png` real y se elimina el archivo original.
+  - `app/ui.py`: etiqueta actualizada a «Guardar miniatura como imagen (PNG)».
+  - `tests/test_downloader.py`: pruebas del posprocesador y de su orden respecto a `EmbedThumbnail`. Suite: **193 pruebas superadas**.
+- **Verificación real:** TikTok (`7714486859530800385`) y YouTube (`jNQXAC9IVRw`) con miniatura sola y con portada+miniatura guardan `… [id].png` con cabecera PNG (`89504e470d0a1a0a`); en el MP4 de TikTok la portada incrustada es un stream `png` con `attached_pic=1`.
+- **Recompilación:** PyInstaller código 0 (`DescargadorVideo.exe` 20.619.897 bytes); Inno Setup 6.7.4 código 0; `installer/Output/DescargadorVideo-Setup.exe` de **148.435.461 bytes**, SHA-256 `80c423408d358e0073af46b79e21ecc04e5e62f253fe89244e9d538c0a2ffcfc`.
+- **Prueba aislada:** instalación silenciosa código 0 (FFmpeg/FFprobe 9.1 y Whisper presentes); el ejecutable instalado contiene `FFmpegThumbnailsConvertor` y la etiqueta PNG; ventana visible «Condiciones de uso» con perfil redirigido; desinstalación silenciosa código 0; temporales eliminados; datos reales intactos.
+
+## Versión 0.3.1 — Opciones avanzadas corregidas, miniatura PNG y publicación
+
+- **Fecha:** 2026-12-27.
+- **Versión:** `0.3.1` en `app/config.py`, `app/__init__.py`, `installer/DescargadorVideo.iss` y `README.md`.
+- **Cambios incluidos:**
+  - Playlist desmarcada (`noplaylist=True`) limitada a 1 elemento con `playlist_items="1"` también en URLs `playlist?list=…`.
+  - Error de posprocesado de FFmpeg diferenciado de «FFmpeg no instalado»; aviso en la interfaz si el inicio del recorte es igual o posterior al final del video.
+  - Miniatura guardada siempre como PNG real mediante `FFmpegThumbnailsConvertor` (caso TikTok `.image`); etiqueta «Guardar miniatura como imagen (PNG)».
+  - `README.md` actualizado: opciones avanzadas, formatos de miniatura, playlist, recorte y errores de FFmpeg.
+  - `interfaz.png` actualizada por el usuario con la captura de la interfaz actual.
+- **Pruebas:** 193 pruebas superadas; gitleaks sin hallazgos.
+- **Compilación:** PyInstaller código 0 (`DescargadorVideo.exe` 20.619.897 bytes); Inno Setup 6.7.4 código 0 (compilado en carpeta temporal por bloqueos del antivirus sobre la carpeta de salida y copiado a `installer/Output/`); `installer/Output/DescargadorVideo-Setup.exe` de **148.439.785 bytes**, SHA-256 `3e3a2dba415e8d1ebf545b64ce76776deedb4a29c64c1049cc3dffd2741ceddb`.
+- **Prueba aislada:** instalación silenciosa código 0; FFmpeg/FFprobe 9.1 y Whisper presentes; el ejecutable instalado contiene `0.3.1`, `FFmpegThumbnailsConvertor`, `playlist_items` y la etiqueta PNG; arranque con entorno redirigido (ventana de condiciones de uso en perfil nuevo); desinstalación silenciosa código 0; temporales eliminados; datos reales intactos.

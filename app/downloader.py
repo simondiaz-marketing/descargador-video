@@ -869,6 +869,11 @@ def crear_opciones(
         # Sin caché en el perfil del usuario: todo lo escribe en la salida.
         "cachedir": False,
     }
+    if noplaylist:
+        # En una URL de lista explícita (playlist?list=…) yt-dlp ignora
+        # ``noplaylist`` y descarga todos los elementos. Limitar a 1 hace que
+        # la casilla "lista completa" desactivada también surta efecto ahí.
+        opciones["playlist_items"] = "1"
 
     if formato == "subtitulos":
         opciones["skip_download"] = True
@@ -908,6 +913,17 @@ def crear_opciones(
         posprocesadores.append({"key": "FFmpegSubtitlesConvertor", "format": "srt"})
     if formato == "video" and (portada or guardar_miniatura):
         opciones["writethumbnail"] = True
+        if guardar_miniatura:
+            # Algunos sitios (p. ej. TikTok) sirven la miniatura desde una URL
+            # acabada en «.image» y yt-dlp la guarda con esa extensión aunque
+            # su contenido sea JPEG/WebP. Se convierte a PNG antes de continuar.
+            posprocesadores.append(
+                {
+                    "key": "FFmpegThumbnailsConvertor",
+                    "format": "png",
+                    "when": "before_dl",
+                }
+            )
         if portada:
             # already_have_thumbnail evita que yt-dlp borre la miniatura tras incrustarla.
             posprocesadores.append(
@@ -965,11 +981,27 @@ def _clasificar_error(mensaje: str) -> ErrorDescarga:
         return DescargaCancelada("Descarga cancelada por el usuario.")
     if "no hay espacio suficiente" in texto:
         return EspacioInsuficiente(mensaje)
-    if "ffmpeg" in texto or "ffprobe" in texto:
+    if any(
+        clave in texto
+        for clave in (
+            "ffmpeg not found",
+            "ffprobe not found",
+            "ffprobe and ffmpeg not found",
+            "ffmpeg and ffprobe not found",
+            "ffmpeg is not installed",
+            "ffprobe is not installed",
+            "ffmpeg not installed",
+            "ffprobe not installed",
+        )
+    ):
         return FFmpegAusente(
             "FFmpeg no está disponible o es demasiado antiguo. "
             "Instálalo y añádelo al PATH."
         )
+    if "ffmpeg exited with code" in texto:
+        # FFmpeg está presente pero falló al procesar (por ejemplo, un recorte
+        # que empieza después del final del video): no es un problema de instalación.
+        return ErrorDescarga(f"FFmpeg no pudo procesar el archivo: {mensaje}")
     if any(
         clave in texto
         for clave in (
@@ -1113,6 +1145,8 @@ def _transcribir_solo_audio(
             "ignoreconfig": True,
             "cachedir": False,
         }
+        if noplaylist:
+            opciones["playlist_items"] = "1"
         if cookies and cookies != "ninguno":
             opciones["cookiesfrombrowser"] = (cookies,)
         if ffmpeg_local is not None:

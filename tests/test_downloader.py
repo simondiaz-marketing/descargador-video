@@ -97,6 +97,14 @@ def test_video_calidad_best(tmp_path):
 def test_noplaylist_se_puede_desactivar(tmp_path):
     opciones = crear_opciones(URL, carpeta_salida=tmp_path, noplaylist=False)
     assert opciones["noplaylist"] is False
+    assert "playlist_items" not in opciones
+
+
+def test_noplaylist_limita_urls_de_lista_al_primer_elemento(tmp_path):
+    opciones = crear_opciones(URL, carpeta_salida=tmp_path, noplaylist=True)
+    assert opciones["noplaylist"] is True
+    # yt-dlp ignora noplaylist en playlist?list=…; playlist_items="1" lo limita.
+    assert opciones["playlist_items"] == "1"
 
 
 def test_outtmpl_queda_dentro_de_la_carpeta(tmp_path):
@@ -355,6 +363,7 @@ def test_crear_opciones_rechaza_url_invalida(tmp_path):
     [
         ("ERROR: ffmpeg not found. Please install or provide the path", FFmpegAusente),
         ("ERROR: ffprobe and ffmpeg not found", FFmpegAusente),
+        ("ERROR: ffmpeg exited with code 4294967274", ErrorDescarga),
         ("ERROR: Private video. Sign in if you've been granted access", VideoRestringido),
         ("ERROR: Sign in to confirm your age", VideoRestringido),
         ("ERROR: This video is unavailable", VideoRestringido),
@@ -615,6 +624,12 @@ def test_guardar_miniatura_sin_incrustar_conserva_el_archivo(tmp_path):
     )
     assert opciones["writethumbnail"] is True
     assert all(p["key"] != "EmbedThumbnail" for p in opciones.get("postprocessors", []))
+    conv = [
+        p for p in opciones["postprocessors"] if p["key"] == "FFmpegThumbnailsConvertor"
+    ]
+    assert conv == [
+        {"key": "FFmpegThumbnailsConvertor", "format": "png", "when": "before_dl"}
+    ]
 
 
 def test_portada_y_miniatura_no_borra_la_imagen(tmp_path):
@@ -623,12 +638,19 @@ def test_portada_y_miniatura_no_borra_la_imagen(tmp_path):
     )
     embed = [p for p in opciones["postprocessors"] if p["key"] == "EmbedThumbnail"]
     assert embed and embed[0]["already_have_thumbnail"] is True
+    claves = [p["key"] for p in opciones["postprocessors"]]
+    assert claves.index("FFmpegThumbnailsConvertor") < claves.index("EmbedThumbnail")
 
 
 def test_portada_sola_puede_borrar_miniatura(tmp_path):
     opciones = crear_opciones(URL, portada=True, carpeta_salida=tmp_path)
     embed = [p for p in opciones["postprocessors"] if p["key"] == "EmbedThumbnail"]
     assert embed and embed[0]["already_have_thumbnail"] is False
+    # Sin guardar la miniatura no hace falta convertirla.
+    assert all(
+        p["key"] != "FFmpegThumbnailsConvertor"
+        for p in opciones.get("postprocessors", [])
+    )
 
 
 def test_miniatura_no_aplica_a_audio(tmp_path):

@@ -1209,7 +1209,7 @@ class Aplicacion(ttk.Frame):
         self.casilla_portada.grid(row=1, column=0, columnspan=2, sticky="w", pady=4)
         self.casilla_guardar_miniatura = ttk.Checkbutton(
             self.marco_avanzado,
-            text="Guardar miniatura como imagen (JPG/PNG/WebP)",
+            text="Guardar miniatura como imagen (PNG)",
             variable=self.guardar_miniatura,
             image=self._check_off,
             compound="left",
@@ -2156,6 +2156,14 @@ class Aplicacion(ttk.Frame):
             try:
                 if _segundos(inicio) >= _segundos(fin):
                     raise ValueError("El inicio del recorte debe ser anterior al fin.")
+                duracion = None
+                if self._info_url == url and self._info_actual:
+                    duracion = self._info_actual.get("duracion")
+                if duracion and _segundos(inicio) >= float(duracion):
+                    raise ValueError(
+                        "El inicio del recorte debe ser anterior al final del video "
+                        f"({_duracion_larga(float(duracion))})."
+                    )
             except ValueError as exc:
                 messagebox.showwarning("Recorte no válido", str(exc), parent=self.raiz)
                 return None
