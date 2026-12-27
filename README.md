@@ -179,10 +179,11 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
 - La pestaña **Historial** guarda las últimas 50 descargas (`historial.json`);
   doble clic abre el archivo y hay botones para reproducir, ir al archivo o
   quitarlo.
-- Tras una descarga correcta se habilitan **Reproducir** (reproductor
-  predeterminado) e **Ir a la carpeta del video** (abre el Explorador con el
-  archivo seleccionado). No se abre ninguna ventana automáticamente: solo
-  cuando pulsas el botón.
+- Tras una descarga correcta se habilitan **Reproducir** e **Ir a la carpeta
+  del video** (abre el Explorador con el archivo seleccionado). No se abre
+  ninguna ventana automáticamente: solo cuando pulsas el botón. **Reproducir**
+  usa **VLC Media Player** si está instalado y, si no, el reproductor
+  predeterminado de Windows (ver más abajo).
 - Los **subtítulos están desactivados por defecto** para reducir peticiones y
   evitar límites de YouTube. Si los activas y fallan al descargarse o
   convertirse (por ejemplo, error 429), la app muestra un aviso y permite
@@ -217,6 +218,26 @@ subtítulos, carpeta de destino y **Opciones avanzadas** desplegables):
 - Si queda poco espacio libre (< 200 MB) se pide confirmación antes de bajar.
 - Los errores se guardan con traza en `errores.log` (se rota a
   `errores.log.old` al superar 1 MB).
+
+## Reproducción de los videos descargados
+
+Para reproducir los archivos descargados se recomienda **VLC Media Player**
+(https://www.videolan.org/vlc/), porque incluye sus propios códecs y gestiona
+mejor que el reproductor nativo de Windows los formatos que puede generar la
+descarga: VP9 o AV1 en 1440p/2160p, audio Opus o AAC, contenedores MKV o
+cualquier combinación que el reproductor nativo no siempre decodifica.
+
+- Si VLC está instalado, el botón **Reproducir** (en la ventana principal, en
+  el **Historial** y en las descargas recientes del menú) lo abre con VLC.
+  Se detecta en las rutas habituales de Windows (`Program Files`,
+  `Program Files (x86)` y `%LOCALAPPDATA%\Programs`), en el `PATH` o en el
+  registro de Windows.
+- Si VLC no está instalado, o para archivos que no son de audio/video, se usa
+  el reproductor predeterminado del sistema. El menú **⋮** muestra si VLC está
+  detectado o, en caso contrario, un acceso directo a su página de descarga.
+- Los videos en MP4 con H.264 + AAC (la opción preferida para 1080p o menos)
+  también suelen reproducirse sin problemas en el reproductor nativo de
+  Windows; VLC es especialmente útil con las calidades altas y otros formatos.
 
 ## Formatos de descarga
 

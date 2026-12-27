@@ -6,13 +6,57 @@ from pathlib import Path
 import app.ui as ui
 
 
-def test_abrir_archivo_windows(monkeypatch, tmp_path):
+def test_abrir_archivo_windows_sin_vlc(monkeypatch, tmp_path):
     monkeypatch.setattr(ui.sys, "platform", "win32")
+    monkeypatch.setattr(ui, "buscar_vlc", lambda: None)
     abiertos = []
     monkeypatch.setattr(ui.os, "startfile", abiertos.append, raising=False)
     ruta = tmp_path / "video.mp4"
+    ruta.write_bytes(b"")
     ui.abrir_archivo(ruta)
     assert abiertos == [str(ruta)]
+
+
+def test_abrir_archivo_windows_prefiere_vlc(monkeypatch, tmp_path):
+    monkeypatch.setattr(ui.sys, "platform", "win32")
+    vlc = tmp_path / "vlc.exe"
+    vlc.write_bytes(b"")
+    monkeypatch.setattr(ui, "buscar_vlc", lambda: vlc)
+    llamadas = []
+    monkeypatch.setattr(ui.subprocess, "Popen", lambda args, *a, **k: llamadas.append(args))
+    abiertos = []
+    monkeypatch.setattr(ui.os, "startfile", abiertos.append, raising=False)
+    ruta = tmp_path / "video.mp4"
+    ruta.write_bytes(b"")
+    ui.abrir_archivo(ruta)
+    assert llamadas == [[str(vlc), str(ruta)]]
+    assert abiertos == []
+
+
+def test_abrir_archivo_no_multimedia_usa_sistema(monkeypatch, tmp_path):
+    monkeypatch.setattr(ui.sys, "platform", "win32")
+    monkeypatch.setattr(ui, "buscar_vlc", lambda: tmp_path / "vlc.exe")
+    llamadas = []
+    monkeypatch.setattr(ui.subprocess, "Popen", lambda args, *a, **k: llamadas.append(args))
+    abiertos = []
+    monkeypatch.setattr(ui.os, "startfile", abiertos.append, raising=False)
+    ruta = tmp_path / "subtitulos.srt"
+    ruta.write_bytes(b"")
+    ui.abrir_archivo(ruta)
+    assert llamadas == []
+    assert abiertos == [str(ruta)]
+
+
+def test_buscar_vlc_encuentra_ruta_instalada(monkeypatch, tmp_path):
+    monkeypatch.setattr(ui.sys, "platform", "win32")
+    vlc = tmp_path / "VideoLAN" / "VLC" / "vlc.exe"
+    vlc.parent.mkdir(parents=True)
+    vlc.write_bytes(b"")
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))
+    monkeypatch.delenv("PROGRAMFILES(X86)", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setattr(ui.shutil, "which", lambda _nombre: None)
+    assert ui.buscar_vlc() == vlc
 
 
 def test_abrir_archivo_linux(monkeypatch, tmp_path):

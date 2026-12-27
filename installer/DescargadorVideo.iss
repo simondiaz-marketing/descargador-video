@@ -11,6 +11,10 @@
 #define MyAppPublisher "Descargador de video"
 #define MyAppExeName "DescargadorVideo.exe"
 #define MyAppId "{{02781077-03CB-46AF-AFF3-24E6A53D0E89}}"
+; Carpeta generada por PyInstaller; se puede sobrescribir con /DMyDistDir=...
+#ifndef MyDistDir
+  #define MyDistDir "..\dist\DescargadorVideo"
+#endif
 
 [Setup]
 AppId={#MyAppId}
@@ -54,7 +58,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Copia toda la salida de PyInstaller (--onedir), incluidas _internal y yt_dlp.
-Source: "..\dist\DescargadorVideo\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MyDistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

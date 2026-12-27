@@ -443,3 +443,18 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
   - Desinstalación silenciosa: código 0; carpeta de instalación eliminada; datos temporales de usuario intactos.
   - Instalación silenciosa sin componente Whisper (`/COMPONENTS=""`): código 0; ejecutable y FFmpeg presentes; eliminadas `faster_whisper`, `ctranslate2`, `av.libs`, `onnxruntime`, `tokenizers` y `hf_xet`; desinstalación código 0.
 - **Pendiente:** push a `origin` y publicación de la Release `v0.3.0` con el instalador y su SHA-256, a la espera de confirmación del usuario.
+
+## Versión 0.3.0 — Logo nuevo y VLC como reproductor preferido
+
+- **Fecha:** 2026-12-26.
+- **Logo/icono:** sustituidos `assets/icon.png` (256×256) y `assets/icon.ico` (7 tamaños: 16, 24, 32, 48, 64, 128 y 256 px) a partir de la imagen RGBA 1024×1024 proporcionada por el usuario, recortada al contenido y redimensionada con LANCZOS. El `.spec` y el instalador ya usan `icon.ico`, por lo que el icono se actualiza en la ventana, el ejecutable y el instalador.
+- **Reproducción con VLC:** `app/ui.py`
+  - `buscar_vlc()` detecta `vlc.exe` en `Program Files`, `Program Files (x86)`, `%LOCALAPPDATA%\Programs`, el `PATH` y el registro de Windows (`App Paths`).
+  - `abrir_archivo()` abre los archivos de audio/video con VLC si está instalado; si no, o si son carpetas/subtítulos, usa el reproductor predeterminado del sistema.
+  - El menú **⋮** muestra «Reproductor: VLC Media Player (recomendado)» si está detectado o «Instalar VLC (reproductor recomendado)…» si falta.
+  - `README.md`: nueva sección **Reproducción de los videos descargados** con la recomendación de VLC (VP9/AV1, Opus, MKV) y el comportamiento de detección.
+  - Pruebas añadidas en `tests/test_acciones.py` (VLC preferido, fallback, archivos no multimedia, detección de ruta). Suite completa: **191 pruebas superadas**.
+- **Recompilación:** la app en ejecución desde `dist\DescargadorVideo` bloqueaba archivos de `dist/`; se compiló en `dist_nuevo/` sin interrumpirla (`pyinstaller --noconfirm --clean --distpath dist_nuevo --workpath build_nuevo DescargadorVideo.spec`, código 0) y se añadió `#define MyDistDir` al `.iss` para apuntar a esa carpeta. Carpetas temporales `dist_nuevo/` y `build_nuevo/` eliminadas después.
+- Inno Setup 6.7.4: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **148.448.337 bytes**, SHA-256 `2eb6ddb0d7ea21ddda93f0d4d9dbfd28bf497ac515a753051852b99775bdc5c9`.
+- Prueba aislada repetida con el instalador final: instalación con Whisper código 0 (ejecutable, desinstalador, FFmpeg 9.1, FFprobe, términos, licencias y `faster_whisper` presentes); ventana `Descargador de video 0.3.0` con entorno redirigido y sin datos en la carpeta de instalación; desinstalación código 0; instalación sin Whisper código 0 con bibliotecas de IA eliminadas; temporal eliminada.
+- **Pendiente:** push a `origin` y publicación de la Release `v0.3.0` con el instalador y su SHA-256, a la espera de confirmación del usuario.

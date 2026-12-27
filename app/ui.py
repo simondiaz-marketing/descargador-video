@@ -1715,6 +1715,16 @@ class Aplicacion(ttk.Frame):
             command=self._guardar_ajustes,
         )
         menu.add_separator()
+        if buscar_vlc() is not None:
+            menu.add_command(
+                label="Reproductor: VLC Media Player (recomendado)",
+                state="disabled",
+            )
+        else:
+            menu.add_command(
+                label="Instalar VLC (reproductor recomendado)…",
+                command=self._abrir_pagina_vlc,
+            )
         menu.add_command(
             label="Abrir carpeta de descargas",
             command=self._abrir_carpeta_descargas,
@@ -1799,6 +1809,12 @@ class Aplicacion(ttk.Frame):
                 f"No se pudo abrir la página de la Release:\n{exc}",
                 parent=self.raiz,
             )
+
+    def _abrir_pagina_vlc(self) -> None:
+        try:
+            webbrowser.open(URL_VLC, new=2)
+        except Exception:
+            pass
 
     def _abrir_carpeta_descargas(self) -> None:
         carpeta = Path(self.carpeta.get().strip() or config.DOWNLOAD_DIR)
@@ -2705,9 +2721,76 @@ def preguntar_descargar_sin_subtitulos(
     return resultado["aceptar"]
 
 
+URL_VLC = "https://www.videolan.org/vlc/"
+
+# Formatos de video/audio que se abren con VLC cuando está instalado.
+EXTENSIONES_MEDIA = frozenset(
+    {
+        ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".flv",
+        ".ts", ".m2ts", ".mpg", ".mpeg", ".3gp", ".ogv",
+        ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac",
+        ".wma", ".mka",
+    }
+)
+
+
+def _rutas_vlc() -> list[Path]:
+    """Rutas típicas de instalación de VLC en Windows."""
+    if sys.platform != "win32":
+        return []
+    rutas: list[Path] = []
+    for variable, sufijo in (
+        ("PROGRAMFILES", ("VideoLAN", "VLC", "vlc.exe")),
+        ("PROGRAMFILES(X86)", ("VideoLAN", "VLC", "vlc.exe")),
+        ("LOCALAPPDATA", ("Programs", "VideoLAN", "VLC", "vlc.exe")),
+    ):
+        base = os.environ.get(variable)
+        if base:
+            rutas.append(Path(base).joinpath(*sufijo))
+    return rutas
+
+
+def buscar_vlc() -> Path | None:
+    """Devuelve ``vlc.exe`` si VLC está instalado en Windows; si no, ``None``."""
+    if sys.platform != "win32":
+        return None
+    for ruta in _rutas_vlc():
+        if ruta.is_file():
+            return ruta
+    en_path = shutil.which("vlc")
+    if en_path:
+        return Path(en_path)
+    try:
+        import winreg
+    except ImportError:
+        return None
+    subclave = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\vlc.exe"
+    for raiz in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(raiz, subclave) as clave:
+                valor, _tipo = winreg.QueryValueEx(clave, None)
+        except OSError:
+            continue
+        ruta = Path(str(valor).strip().strip('"'))
+        if ruta.is_file():
+            return ruta
+    return None
+
+
 def abrir_archivo(ruta: Path) -> None:
-    """Abre el archivo con el reproductor predeterminado del sistema."""
+    """Abre el archivo con VLC si está instalado; si no, con el predeterminado.
+
+    VLC Media Player gestiona mejor que el reproductor nativo de Windows los
+    códecs habituales de los videos descargados (VP9, AV1, Opus, MKV…). Las
+    carpetas y los archivos que no son multimedia siguen con el sistema.
+    """
+    ruta = Path(ruta)
     if sys.platform == "win32":
+        if ruta.is_file() and ruta.suffix.lower() in EXTENSIONES_MEDIA:
+            vlc = buscar_vlc()
+            if vlc is not None:
+                subprocess.Popen([str(vlc), str(ruta)])
+                return
         os.startfile(str(ruta))  # type: ignore[attr-defined]
     elif sys.platform == "darwin":
         subprocess.Popen(["open", str(ruta)])
