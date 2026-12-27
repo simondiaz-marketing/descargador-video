@@ -422,3 +422,24 @@ Registro para retomar el trabajo si la sesión se interrumpe. Se avanza por fase
 - Inno Setup 6: código 0; `installer/Output/DescargadorVideo-Setup.exe` de **81.704.421 bytes**, versión `0.3.0.0`, SHA-256 `b34ddfab9add8e8fa214cd934cbb2293bddc974b4773bc713d49f5273be9afbb`.
 - Prueba aislada del instalador: instalación silenciosa código 0 en carpeta temporal; ventana `Descargador de video 0.3.0` con `APPDATA`, `USERPROFILE` y `LOCALAPPDATA` redirigidos; desinstalación silenciosa código 0; carpeta temporal eliminada; datos reales intactos.
 - **Pendiente:** publicar la Release en GitHub con el instalador y su SHA-256 cuando el usuario lo indique.
+
+## Versión 0.3.0 — Integración de Whisper, aviso de actualizaciones, progreso/cancelación y espacio
+
+- **Fecha:** 2026-12-26.
+- Se fusionó `prueba/actualizaciones` en `main` (commit de fusión `3be88f4`), resolviendo conflictos en `app/config.py`, `app/downloader.py`, `app/ui.py` y `config.example.json` para conservar ambas líneas de trabajo:
+  - Transcripción local con Whisper y términos de uso (de `main`).
+  - Aviso de nuevas versiones desde GitHub Releases, progreso/cancelación del posprocesado de FFmpeg, vigilancia de espacio y estimación de tamaño (de `prueba/actualizaciones`).
+- `installer/DescargadorVideo.iss`:
+  - Versión `0.3.0`, coincidente con `app/config.py`, `app/__init__.py` y `README.md`.
+  - Corregido el error de compilación: eliminado `flags: default` inválido del componente `whisper` (queda opcional y marcado por defecto).
+  - La limpieza de las bibliotecas de IA cuando no se selecciona `whisper` se movió de `[InstallDelete]` (que se ejecuta antes de copiar archivos) a `CurStepChanged(ssPostInstall)` con `DelTree`.
+  - Aviso de Inno Setup resuelto usando `WizardIsComponentSelected`.
+- Pruebas: **188 pruebas superadas** (`python -m pytest -q -p no:cacheprovider`, sin red real).
+- PyInstaller (`pyinstaller --noconfirm --clean DescargadorVideo.spec`): código 0; `dist/DescargadorVideo/` de **511 MB** con `DescargadorVideo.exe`, `bin/ffmpeg.exe`, `bin/ffprobe.exe`, recursos legales y bibliotecas de Whisper (`faster_whisper`, `ctranslate2`, `av`, `tokenizers`, `huggingface_hub`, `hf_xet`, `onnxruntime`).
+- Inno Setup 6.7.4: código 0 sin avisos; `installer/Output/DescargadorVideo-Setup.exe` de **148.460.683 bytes** (≈141,6 MiB), SHA-256 `215c1e745d755c6ee082b4b28972fd0b03d754b3e2056c5cac1ec8aa1642a485`.
+- Prueba aislada (carpeta temporal `opencode/prueba-instalador-030`, entorno de usuario redirigido):
+  - Instalación silenciosa con `whisper` (por defecto): código 0; instalados ejecutable, desinstalador, `bin/ffmpeg.exe` (9.1), `bin/ffprobe.exe`, `TERMS_OF_USE.txt`, `licenses/GPL-3.0.txt` y `_internal/faster_whisper`.
+  - Arranque de la app instalada con `APPDATA`, `USERPROFILE` y `LOCALAPPDATA` redirigidos: ventana `Descargador de video 0.3.0`; no se crearon datos de usuario en la carpeta de instalación.
+  - Desinstalación silenciosa: código 0; carpeta de instalación eliminada; datos temporales de usuario intactos.
+  - Instalación silenciosa sin componente Whisper (`/COMPONENTS=""`): código 0; ejecutable y FFmpeg presentes; eliminadas `faster_whisper`, `ctranslate2`, `av.libs`, `onnxruntime`, `tokenizers` y `hf_xet`; desinstalación código 0.
+- **Pendiente:** push a `origin` y publicación de la Release `v0.3.0` con el instalador y su SHA-256, a la espera de confirmación del usuario.

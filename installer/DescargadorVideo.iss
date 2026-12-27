@@ -86,6 +86,6 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and (not IsComponentSelected('whisper')) then
+  if (CurStep = ssPostInstall) and (not WizardIsComponentSelected('whisper')) then
     EliminarWhisper();
 end;
